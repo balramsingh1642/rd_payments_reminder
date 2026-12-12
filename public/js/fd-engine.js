@@ -29,6 +29,20 @@
     return Math.round((t2 - t1) / 86400000);
   }
 
+  const PAYOUT_PERIODS_PER_YEAR = {
+    monthly_payout: 12,
+    quarterly_payout: 4,
+    half_yearly_payout: 2,
+    yearly_payout: 1,
+  };
+
+  const COMP_FREQ_MAP = {
+    monthly: 12,
+    quarterly: 4,
+    half_yearly: 2,
+    yearly: 1,
+  };
+
   function calculateMaturityAmount(
     principal,
     annualRate,
@@ -40,11 +54,55 @@
     const r = Math.max(0, Number(annualRate) || 0) / 100;
     const years = Math.max(0, Number(tenureMonths) || 0) / 12;
     if (p <= 0 || years <= 0) return Math.round(p * 100) / 100;
-    if (payoutType === "monthly_payout" || payoutType === "quarterly_payout" || compounding === "simple") {
+    if (PAYOUT_PERIODS_PER_YEAR[payoutType] || compounding === "simple") {
       return Math.round(p * (1 + r * years) * 100) / 100;
     }
-    const freq = compounding === "monthly" ? 12 : compounding === "yearly" ? 1 : 4;
+    const freq = COMP_FREQ_MAP[compounding] || 4;
     return Math.round(p * Math.pow(1 + r / freq, freq * years) * 100) / 100;
+  }
+
+  function describeCalculation(
+    principal,
+    annualRate,
+    tenureMonths,
+    compounding = "quarterly",
+    payoutType = "cumulative",
+    customMaturityAmount = 0
+  ) {
+    const p = Math.max(0, Number(principal) || 0);
+    const ratePct = Math.max(0, Number(annualRate) || 0);
+    const r = ratePct / 100;
+    const months = Math.max(1, Number(tenureMonths) || 12);
+    const years = months / 12;
+    const autoMaturity = calculateMaturityAmount(p, ratePct, months, compounding, payoutType);
+    const finalMaturity = customMaturityAmount > 0 ? Number(customMaturityAmount) : autoMaturity;
+    const interest = Math.round(Math.max(0, finalMaturity - p) * 100) / 100;
+    const payoutFreq = PAYOUT_PERIODS_PER_YEAR[payoutType] || 0;
+    const isSimpleOrPayout = Boolean(payoutFreq) || compounding === "simple";
+    const n = payoutFreq || COMP_FREQ_MAP[compounding] || 4;
+    const periods = Math.max(1, Math.round(years * n * 100) / 100);
+    const periodicPayout = payoutFreq && p > 0 ? Math.round(((p * r) / payoutFreq) * 100) / 100 : 0;
+    const effectiveYieldPct =
+      p > 0 && years > 0 ? Math.round(((interest / p) / years) * 10000) / 100 : 0;
+
+    return {
+      principal: p,
+      ratePct,
+      months,
+      years: Math.round(years * 100) / 100,
+      compounding,
+      payoutType,
+      isSimpleOrPayout,
+      freqPerYear: n,
+      periods,
+      autoMaturity,
+      finalMaturity,
+      isCustomOverride: customMaturityAmount > 0 && Math.abs(customMaturityAmount - autoMaturity) >= 0.01,
+      interest,
+      periodicPayout,
+      payoutFreq,
+      effectiveYieldPct,
+    };
   }
 
   function distributeFds(rawFds, refDateISO) {
@@ -170,6 +228,7 @@
     addMonthsISO,
     diffDaysISO,
     calculateMaturityAmount,
+    describeCalculation,
     distributeFds,
     parseFdTextTable,
   };

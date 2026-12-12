@@ -1284,7 +1284,6 @@
           await Connector.deleteAccount(id);
           await AppLock.logAudit("rd_account_deleted", acc.account_no, acc.account_name);
           await refreshData();
-          $("adminRdTableBody").dispatchEvent(new CustomEvent("rerender-admin"));
           showToast(t("toast.accDeleted"));
         }
         return;
@@ -1324,9 +1323,6 @@
         renderLotsList();
         if (state.inspectedLotId) await inspectLot(state.inspectedLotId);
       }
-      if (!$("adminModal").classList.contains("hidden")) {
-        $("adminRdTableBody").dispatchEvent(new CustomEvent("rerender-admin"));
-      }
       showToast(idVal ? t("toast.accUpdated") : t("toast.accAdded"));
     });
 
@@ -1343,9 +1339,6 @@
       await Connector.recordPayment(id, count, payDate, note, state.refDate);
       closeModal("payModal");
       await refreshData();
-      if (!$("adminModal").classList.contains("hidden")) {
-        $("adminRdTableBody").dispatchEvent(new CustomEvent("rerender-admin"));
-      }
       showToast(t("toast.payRecorded"));
     });
 
@@ -2175,13 +2168,12 @@
     let adminAuditSearchText = "";
 
     function switchAdminTab(tabName) {
-      adminActiveTab = tabName;
+      adminActiveTab = tabName === "security" ? "security" : "users";
       document.querySelectorAll("[data-admin-tab]").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.adminTab === tabName);
+        btn.classList.toggle("active", btn.dataset.adminTab === adminActiveTab);
       });
-      $("adminPaneUsers").classList.toggle("hidden", tabName !== "users");
-      $("adminPaneSecurity").classList.toggle("hidden", tabName !== "security");
-      $("adminPaneAccounts").classList.toggle("hidden", tabName !== "accounts");
+      $("adminPaneUsers").classList.toggle("hidden", adminActiveTab !== "users");
+      $("adminPaneSecurity").classList.toggle("hidden", adminActiveTab !== "security");
     }
 
     function renderAdminUsers() {
@@ -2346,7 +2338,7 @@
             const subjectId = ev.target && AppLock.getUser(ev.target) ? ev.target : (AppLock.getUser(ev.actor) ? ev.actor : "");
             const subjectUser = subjectId ? AppLock.getUser(subjectId) : null;
             const canControlSubject = Boolean(subjectUser && subjectUser.userId !== activeId);
-            const devHost = [ev.device, ev.host].filter(Boolean).join(" · ");
+            const devHost = [ev.device, ev.host, ev.ip, ev.tz].filter(Boolean).join(" · ");
             const roleTag = ev.role ? `<span class="pill ${ev.role === "admin" ? "pill-blue" : ""}">${esc(ev.role)}</span>` : "";
             const controlsHtml = canControlSubject
               ? `
@@ -2375,50 +2367,6 @@
       }
     }
 
-    function renderAdminRdAccounts() {
-      const d = state.distributed;
-      if (!d) return;
-      $("adminRdTotal").textContent = d.summary.totalAccounts;
-      $("adminRdOverdue").textContent = d.summary.overdueCount;
-      $("adminRdLots").textContent = state.lots.length;
-      $("adminRdPrincipal").textContent = Engine.formatINR(d.summary.totalPrincipalHeld);
-
-      const q = ($("adminRdSearch").value || "").trim().toLowerCase();
-      const list = q
-        ? d.allAccounts.filter(
-            (a) =>
-              a.account_no.toLowerCase().includes(q) ||
-              a.account_name.toLowerCase().includes(q)
-          )
-        : d.allAccounts;
-
-      const tbody = $("adminRdTableBody");
-      if (!list.length) {
-        tbody.innerHTML = `<tr><td colspan="7" class="empty-row">${esc(t("admin.rdEmpty"))}</td></tr>`;
-        return;
-      }
-      tbody.innerHTML = list
-        .map(
-          (a) => `
-          <tr>
-            <td class="mono-num">${esc(formatAcctNo(a.account_no))}</td>
-            <td><strong>${esc(a.account_name)}</strong></td>
-            <td class="num">${Engine.formatINR(a.denomination)}</td>
-            <td class="mono-num">${a.months_paid} / 60</td>
-            <td class="mono-num">${Engine.formatDisplayDate(a.next_due_date)}</td>
-            <td>${statusBadge(a)}</td>
-            <td class="right">
-              <div class="action-group">
-                ${a.months_paid < 60 ? `<button class="btn btn-sm btn-primary" data-pay-id="${a.id}" type="button">${esc(t("btn.pay"))}</button>` : ""}
-                <button class="btn btn-sm btn-ghost" data-edit-id="${a.id}" type="button">${esc(t("btn.edit"))}</button>
-                <button class="btn btn-sm btn-danger-outline" data-delete-id="${a.id}" type="button">${esc(t("btn.del"))}</button>
-              </div>
-            </td>
-          </tr>`
-        )
-        .join("");
-    }
-
     async function openAdminModal(initialTab = "users") {
       if (!requireAdmin()) return;
       await AppLock.syncFromServer({ lockIfNewlyEnabled: false });
@@ -2429,11 +2377,17 @@
       switchAdminTab(initialTab);
       renderAdminUsers();
       await renderAdminSecurity();
-      renderAdminRdAccounts();
       openModal("adminModal");
     }
 
     $("openAdminBtn").addEventListener("click", () => openAdminModal("users"));
+    document.addEventListener("app-lock-synced", async () => {
+      updateLockButtonUI();
+      if (!$("adminModal").classList.contains("hidden") && AppLock.isAdmin()) {
+        renderAdminUsers();
+        await renderAdminSecurity();
+      }
+    });
     $("secOpenAdminBtn").addEventListener("click", () => {
       closeModal("securityModal");
       openAdminModal("users");
@@ -2640,7 +2594,7 @@
     $("adminExportAuditBtn").addEventListener("click", () => {
       if (!requireAdmin()) return;
       const events = getFilteredAuditEvents();
-      const headers = ["Timestamp", "Action", "Actor", "Role", "Target", "Device", "Host", "Detail"];
+      const headers = ["Timestamp", "Action", "Actor", "Role", "Target", "Device", "Host", "IP", "Timezone", "Detail"];
       const lines = [headers.join(",")];
       for (const ev of events) {
         lines.push([
@@ -2651,6 +2605,8 @@
           ev.target || "",
           ev.device || "",
           ev.host || "",
+          ev.ip || "",
+          ev.tz || "",
           ev.detail || "",
         ].map(toCsvCell).join(","));
       }
@@ -2730,25 +2686,6 @@
       await AppLock.clearAuditLog();
       await renderAdminSecurity();
       showToast(t("admin.toastAuditCleared"));
-    });
-
-    $("adminRdSearch").addEventListener("input", renderAdminRdAccounts);
-    $("adminRdTableBody").addEventListener("rerender-admin", renderAdminRdAccounts);
-    $("adminAddRdBtn").addEventListener("click", () => {
-      if (!requireAuthenticated()) return;
-      openAccountModal();
-    });
-    $("adminInspectLotsBtn").addEventListener("click", () => {
-      if (!requireAuthenticated()) return;
-      closeModal("adminModal");
-      openLotsModal(state.lots[0]?.id || null);
-    });
-    $("adminExportCsvBtn").addEventListener("click", () => {
-      if (!requireAuthenticated()) return;
-      exportAccountsCsv(state.distributed.allAccounts, "rd_all_accounts.csv");
-    });
-    $("adminClearRdDataBtn").addEventListener("click", () => {
-      $("clearAllDataBtn").click();
     });
 
     // First-time Sign Up & Demo Mode controls
@@ -3050,7 +2987,19 @@
     });
 
     // --- FD Management Events ---
-    function updateFdCalcPreview(recalcMatDate = false) {
+    let fdMatManualOverride = false;
+
+    function getFdPeriodLabel(payoutType) {
+      switch (payoutType) {
+        case "monthly_payout": return t("fd.periodMonth");
+        case "quarterly_payout": return t("fd.periodQuarter");
+        case "half_yearly_payout": return t("fd.periodHalfYear");
+        case "yearly_payout": return t("fd.periodYear");
+        default: return "";
+      }
+    }
+
+    function updateFdCalcPreview({ recalcMatDate = false, fromManualAmt = false } = {}) {
       const principal = Number($("fdFormPrincipal").value) || 0;
       const rate = Number($("fdFormRate").value) || 0;
       const tenure = Math.max(1, Number($("fdFormTenure").value) || 12);
@@ -3060,15 +3009,55 @@
       if (recalcMatDate || !$("fdFormMaturityDate").value) {
         $("fdFormMaturityDate").value = FdEngine.addMonthsISO(start, tenure);
       }
-      const calcAmt = FdEngine.calculateMaturityAmount(principal, rate, tenure, comp, payout);
-      const customAmt = Number($("fdFormMaturityAmt").value);
-      const shownAmt = customAmt > 0 ? customAmt : calcAmt;
-      const interest = Math.max(0, shownAmt - principal);
-      $("fdCalcPreviewBox").textContent = t("fd.calcPreview", {
-        date: Engine.formatDisplayDate($("fdFormMaturityDate").value),
-        amt: Engine.formatINR(shownAmt),
-        interest: Engine.formatINR(interest),
-      });
+
+      const customInput = fromManualAmt || fdMatManualOverride ? Number($("fdFormMaturityAmt").value) : 0;
+      const calc = FdEngine.describeCalculation(principal, rate, tenure, comp, payout, customInput);
+
+      if (!fromManualAmt && !fdMatManualOverride) {
+        $("fdFormMaturityAmt").value = principal > 0 ? calc.autoMaturity.toFixed(2) : "";
+      }
+
+      const matDateStr = Engine.formatDisplayDate($("fdFormMaturityDate").value);
+      const formulaText = calc.isSimpleOrPayout
+        ? t("fd.calcSimpleFormula", {
+            principal: Engine.formatINR(calc.principal),
+            rate: calc.ratePct,
+            years: calc.years,
+            autoAmt: Engine.formatINR(calc.autoMaturity),
+          })
+        : t("fd.calcCompFormula", {
+            principal: Engine.formatINR(calc.principal),
+            rate: calc.ratePct,
+            n: calc.freqPerYear,
+            periods: calc.periods,
+            autoAmt: Engine.formatINR(calc.autoMaturity),
+          });
+
+      const payoutLine = calc.payoutFreq > 0
+        ? `<div>${esc(t("fd.calcPayoutLine", {
+            payout: Engine.formatINR(calc.periodicPayout),
+            period: getFdPeriodLabel(calc.payoutType),
+            principal: Engine.formatINR(calc.principal),
+          }))}</div>`
+        : "";
+
+      const customLine = calc.isCustomOverride
+        ? `<div class="muted-text">${esc(t("fd.calcCustomNote", { autoAmt: Engine.formatINR(calc.autoMaturity) }))}</div>`
+        : "";
+
+      $("fdCalcPreviewBox").innerHTML = `
+        <div class="fd-calc-breakdown">
+          <strong>${esc(t("fd.calcHeading", { date: matDateStr }))}</strong>
+          <div class="fd-calc-formula">${esc(formulaText)}</div>
+          ${payoutLine}
+          <div><strong>${esc(t("fd.calcMaturityLine", {
+            amt: Engine.formatINR(calc.finalMaturity),
+            interest: Engine.formatINR(calc.interest),
+            yield: calc.effectiveYieldPct,
+          }))}</strong></div>
+          ${customLine}
+        </div>
+      `;
     }
 
     function openFdModal(fd = null) {
@@ -3084,12 +3073,26 @@
       $("fdFormMaturityDate").value = fd ? fd.maturity_date : FdEngine.addMonthsISO(state.refDate, 12);
       $("fdFormCompounding").value = fd ? fd.compounding : "quarterly";
       $("fdFormPayout").value = fd ? fd.payout_type : "cumulative";
-      $("fdFormMaturityAmt").value = fd ? fd.maturity_amount : "";
       $("fdFormStatus").value = fd ? (fd.status || "active") : "active";
       $("fdFormNominee").value = fd ? (fd.nominee || "") : "";
       $("fdFormAutoRenew").checked = fd ? Boolean(fd.auto_renew) : false;
       $("fdFormNotes").value = fd ? (fd.notes || "") : "";
-      updateFdCalcPreview(false);
+
+      if (fd) {
+        const autoAmt = FdEngine.calculateMaturityAmount(
+          fd.principal_amount,
+          fd.interest_rate,
+          fd.tenure_months,
+          fd.compounding,
+          fd.payout_type
+        );
+        fdMatManualOverride = fd.maturity_amount > 0 && Math.abs(Number(fd.maturity_amount) - autoAmt) >= 0.01;
+        $("fdFormMaturityAmt").value = Number(fd.maturity_amount || autoAmt).toFixed(2);
+      } else {
+        fdMatManualOverride = false;
+        $("fdFormMaturityAmt").value = "";
+      }
+      updateFdCalcPreview({ recalcMatDate: false, fromManualAmt: false });
       openModal("fdModal");
     }
 
@@ -3102,12 +3105,21 @@
       openFdModal();
     });
 
-    ["fdFormPrincipal", "fdFormRate", "fdFormCompounding", "fdFormPayout", "fdFormMaturityAmt"].forEach((id) => {
-      $(id).addEventListener("input", () => updateFdCalcPreview(false));
+    ["fdFormPrincipal", "fdFormRate", "fdFormCompounding", "fdFormPayout"].forEach((id) => {
+      $(id).addEventListener("input", () => updateFdCalcPreview({ recalcMatDate: false, fromManualAmt: false }));
+      $(id).addEventListener("change", () => updateFdCalcPreview({ recalcMatDate: false, fromManualAmt: false }));
+    });
+    $("fdFormMaturityAmt").addEventListener("input", () => {
+      fdMatManualOverride = Boolean($("fdFormMaturityAmt").value.trim());
+      updateFdCalcPreview({ recalcMatDate: false, fromManualAmt: true });
+    });
+    $("fdRecalcBtn").addEventListener("click", () => {
+      fdMatManualOverride = false;
+      updateFdCalcPreview({ recalcMatDate: false, fromManualAmt: false });
     });
     ["fdFormStartDate", "fdFormTenure"].forEach((id) => {
-      $(id).addEventListener("change", () => updateFdCalcPreview(true));
-      $(id).addEventListener("input", () => updateFdCalcPreview(true));
+      $(id).addEventListener("change", () => updateFdCalcPreview({ recalcMatDate: true, fromManualAmt: false }));
+      $(id).addEventListener("input", () => updateFdCalcPreview({ recalcMatDate: true, fromManualAmt: false }));
     });
 
     $("fdForm").addEventListener("submit", async (e) => {
@@ -3319,7 +3331,6 @@
       closeModal("settingsModal");
       await refreshData();
       if (!$("adminModal").classList.contains("hidden")) {
-        renderAdminRdAccounts();
         await renderAdminSecurity();
       }
       showToast(t("toast.allCleared"));

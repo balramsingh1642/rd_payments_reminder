@@ -143,12 +143,29 @@
   function detectDeviceLabel() {
     const nav = global.navigator || (typeof navigator !== "undefined" ? navigator : null);
     const ua = (nav && nav.userAgent) || "";
-    if (/iPhone/i.test(ua)) return "iPhone";
-    if (/iPad/i.test(ua)) return "iPad";
-    if (/Android/i.test(ua)) return "Android";
-    if (/Macintosh|Mac OS/i.test(ua)) return "Mac";
-    if (/Windows/i.test(ua)) return "Windows";
-    return "Browser";
+    let os = "Device";
+    if (/iPhone/i.test(ua)) os = "iPhone";
+    else if (/iPad/i.test(ua)) os = "iPad";
+    else if (/Android/i.test(ua)) os = "Android";
+    else if (/Macintosh|Mac OS/i.test(ua)) os = "Mac";
+    else if (/Windows/i.test(ua)) os = "Windows";
+    else if (/Linux/i.test(ua)) os = "Linux";
+
+    let browser = "";
+    if (/Edg\//i.test(ua)) browser = "Edge";
+    else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = "Chrome";
+    else if (/Firefox\//i.test(ua)) browser = "Firefox";
+    else if (/Safari\//i.test(ua)) browser = "Safari";
+
+    return browser ? `${os} (${browser})` : os;
+  }
+
+  function detectTimezone() {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    } catch (_) {
+      return "";
+    }
   }
 
   function randomSalt() {
@@ -351,6 +368,11 @@
           } else if (this._onStateChange) {
             this._onStateChange(this.locked);
           }
+          try {
+            if (typeof CustomEvent !== "undefined" && typeof document !== "undefined") {
+              document.dispatchEvent(new CustomEvent("app-lock-synced"));
+            }
+          } catch (_) {}
         } else {
           this.locked = false;
           this._applyLockDOM();
@@ -442,6 +464,8 @@
         device: extra.device || detectDeviceLabel(),
         host: extra.host || ((global.location && global.location.hostname) || "local"),
         role: extra.role || (actorObj ? actorObj.role : ""),
+        ip: extra.ip || "",
+        tz: extra.tz || detectTimezone(),
       };
       const prev = Array.isArray(cfg.auditLog) ? cfg.auditLog : [];
       return {

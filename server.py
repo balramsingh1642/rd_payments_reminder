@@ -131,6 +131,12 @@ class RDTrackerHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"lots": lots})
             return
 
+        if path == "/api/fd":
+            ref_date = self._get_ref_date(query)
+            fds = self.db.list_fd_accounts(ref_date=ref_date)
+            self._send_json(HTTPStatus.OK, {"fd_accounts": fds})
+            return
+
         if path.startswith("/api/lots/"):
             parts = path.strip("/").split("/")
             if len(parts) == 3 and parts[2].isdigit():
@@ -322,9 +328,55 @@ class RDTrackerHandler(BaseHTTPRequestHandler):
             if path == "/api/app-lock":
                 data = self._read_json_body()
                 payload = data.get("lock_config", data)
+                if isinstance(payload, dict) and isinstance(payload.get("auditLog"), list):
+                    client_ip = (
+                        self.headers.get("CF-Connecting-IP")
+                        or (self.headers.get("X-Forwarded-For", "").split(",")[0].strip())
+                        or self.address_string()
+                    )
+                    for ev in payload["auditLog"]:
+                        if isinstance(ev, dict) and not ev.get("ip"):
+                            ev["ip"] = client_ip
                 saved = self.db.save_app_lock_config(payload)
                 self._send_json(HTTPStatus.OK, {"lock_config": saved})
                 return
+
+            if path == "/api/fd":
+                data = self._read_json_body()
+                fd = self.db.upsert_fd_account(data, ref_date=ref_date)
+                self._send_json(HTTPStatus.CREATED, {"fd_account": fd})
+                return
+
+            if path == "/api/fd/import":
+                data = self._read_json_body()
+                records = data.get("records", [])
+                mode = data.get("mode", "merge")
+                res = self.db.import_fd_accounts(records, mode=mode, ref_date=ref_date)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {**res, "fd_accounts": self.db.list_fd_accounts(ref_date=ref_date)},
+                )
+                return
+
+            if path.startswith("/api/fd/") and path.endswith("/renew"):
+                parts = path.strip("/").split("/")
+                if len(parts) == 4 and parts[2].isdigit():
+                    fd_id = int(parts[2])
+                    data = self._read_json_body()
+                    start_dt = parse_date_flexible(data.get("start_date")) if data.get("start_date") else None
+                    tenure = int(data["tenure_months"]) if data.get("tenure_months") else None
+                    rate = float(data["interest_rate"]) if data.get("interest_rate") is not None else None
+                    inc_int = bool(data.get("include_interest", True))
+                    fd = self.db.renew_fd_account(
+                        fd_id,
+                        new_start_date=start_dt,
+                        tenure_months=tenure,
+                        interest_rate=rate,
+                        include_interest=inc_int,
+                        ref_date=ref_date,
+                    )
+                    self._send_json(HTTPStatus.OK, {"fd_account": fd})
+                    return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "API endpoint not found"})
         except KeyError as exc:
@@ -370,12 +422,25 @@ class RDTrackerHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
                 return
 
+        if path.startswith("/api/fd/"):
+            parts = path.strip("/").split("/")
+            if len(parts) == 3 and parts[2].isdigit():
+                deleted = self.db.delete_fd_account(int(parts[2]))
+                if deleted:
+                    self._send_json(HTTPStatus.OK, {"deleted": True})
+                else:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "FD account not found"})
+                return
+
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint not found"})
 
     def _serve_static(self, req_path: str) -> None:
         rel_path = req_path.lstrip("/") or "index.html"
         safe_path = os.path.normpath(os.path.join(PUBLIC_DIR, rel_path))
         if not safe_path.startswith(PUBLIC_DIR):
+            self.send_error(HTTPStatus.FORBIDDEN, "Forbidden")
+            return
+        if os.path.splitext(safe_path)[1].lower() in (".db", ".sqlite", ".sqlite3", ".env", ".log", ".py", ".pyc"):
             self.send_error(HTTPStatus.FORBIDDEN, "Forbidden")
             return
         if os.path.isdir(safe_path):
@@ -441,10 +506,12 @@ def main() -> None:
     parser.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"), help="Bind host (use 0.0.0.0 for LAN/mobile)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")), help="Bind port (default 8080)")
     parser.add_argument("--auth", default=os.environ.get("RD_AUTH", ""), help="Optional private Basic Auth as username:password")
+    parser.add_argument("--db", default=os.environ.get("RD_DB_PATH", ""), help="Custom path to rd_tracker.db (can be outside repo)")
     args = parser.parse_args()
 
     auth_creds = args.auth.strip() or None
-    server = create_server(host=args.host, port=args.port, auth_credentials=auth_creds)
+    db_path = args.db.strip() or None
+    server = create_server(host=args.host, port=args.port, db_path=db_path, auth_credentials=auth_creds)
     print(f"RD Installment Tracker running at http://localhost:{args.port} (bind {args.host}:{args.port})")
     if args.host == "0.0.0.0":
         lan_ip = _detect_lan_ip()
