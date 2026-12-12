@@ -2803,12 +2803,8 @@
 
       if (isSignup) {
         if (titleEl) titleEl.textContent = t("signup.title");
-        const signupCat = $("signupCategorySelect");
-        if (signupCat) {
-          const hasAdm = AppLock.hasAdminCredentials();
-          const admOpt = signupCat.querySelector('option[value="admin"]');
-          if (admOpt) admOpt.disabled = hasAdm;
-          if (hasAdm) signupCat.value = "user";
+        if (typeof AppLock._resetSignupFields === "function") {
+          AppLock._resetSignupFields();
         }
         const signupErr = $("signupErrorText");
         if (signupErr) {
@@ -2848,6 +2844,7 @@
 
     $("signupContinueBtn").addEventListener("click", async () => {
       state.isDemoSession = false;
+      if (typeof AppLock._resetSignupFields === "function") AppLock._resetSignupFields();
       if ($("authModeTabs")) $("authModeTabs").classList.remove("hidden");
       AppLock.hideGate();
       await refreshData();
@@ -2889,6 +2886,7 @@
         });
         AppLock.locked = false;
         state.isDemoSession = false;
+        if (typeof AppLock._resetSignupFields === "function") AppLock._resetSignupFields();
         updateLockButtonUI();
         if (res && res.recoveryKey) {
           $("signupRecoveryKeyText").textContent = res.recoveryKey;

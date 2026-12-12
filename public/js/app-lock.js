@@ -637,6 +637,7 @@
       if (!overlay) return;
 
       if (this.locked) {
+        this._resetSignupFields();
         document.body.classList.add("app-locked");
         if (shell) {
           shell.setAttribute("aria-hidden", "true");
@@ -699,10 +700,36 @@
       if (this._onStateChange) this._onStateChange(this.locked);
     }
 
+    _resetSignupFields() {
+      if (typeof document === "undefined") return;
+      const formEl = document.getElementById("lockSignupForm");
+      if (formEl && typeof formEl.reset === "function") formEl.reset();
+      for (const id of [
+        "signupUserIdInput",
+        "signupPasswordInput",
+        "signupConfirmInput",
+        "signupRecQuestionInput",
+        "signupRecAnswerInput",
+      ]) {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
+      }
+      const signupCat = document.getElementById("signupCategorySelect");
+      if (signupCat) {
+        const hasAdm = this.hasAdminCredentials();
+        const admOpt = signupCat.querySelector ? signupCat.querySelector('option[value="admin"]') : null;
+        if (admOpt) admOpt.disabled = hasAdm;
+        signupCat.value = hasAdm ? "user" : "admin";
+      }
+      const errEl = document.getElementById("signupErrorText");
+      if (errEl) errEl.textContent = "";
+    }
+
     showSignupGate({ allowDemo = true, reason = "" } = {}) {
       const shell = document.querySelector(".app-shell");
       const overlay = document.getElementById("lockOverlay");
       if (!overlay) return;
+      this._resetSignupFields();
       document.body.classList.add("app-locked");
       if (shell) {
         shell.setAttribute("aria-hidden", "true");

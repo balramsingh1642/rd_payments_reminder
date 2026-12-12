@@ -19,9 +19,9 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=24" />
-  <link rel="apple-touch-icon" href="/favicon.svg?v=24" />
-  <link rel="stylesheet" href="/css/styles.css?v=24" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=25" />
+  <link rel="apple-touch-icon" href="/favicon.svg?v=25" />
+  <link rel="stylesheet" href="/css/styles.css?v=25" />
 </head>
 <body>
   <div class="app-shell">
@@ -1426,7 +1426,7 @@
 
       <div id="lockSignupPane" class="hidden">
         <p id="lockSignupDesc" class="muted-text" data-i18n="signup.desc">Create your User ID and password to access RD Ledger and protect your data.</p>
-        <form id="lockSignupForm" class="lock-form">
+        <form id="lockSignupForm" class="lock-form" autocomplete="off">
           <select id="signupCategorySelect" class="lock-input" data-i18n-aria-label="auth.categoryLabel" aria-label="Login Category">
             <option value="admin" data-i18n="auth.catAdmin">Administrator (Admin)</option>
             <option value="user" data-i18n="auth.catUser">Standard User (User)</option>
@@ -1434,18 +1434,20 @@
           <input
             type="text"
             id="signupUserIdInput"
+            name="new_account_name"
             class="lock-input"
             minlength="2"
             maxlength="40"
             data-i18n-placeholder="signup.nameOrIdPlaceholder"
             placeholder="Enter Name or User ID (e.g. rahul)"
-            autocomplete="username"
+            autocomplete="off"
             spellcheck="false"
             required
           />
           <input
             type="password"
             id="signupPasswordInput"
+            name="new_account_pwd"
             class="lock-input"
             minlength="4"
             data-i18n-placeholder="sec.pwdPlaceholder"
@@ -1456,6 +1458,7 @@
           <input
             type="password"
             id="signupConfirmInput"
+            name="new_account_pwd_confirm"
             class="lock-input"
             minlength="4"
             data-i18n-placeholder="sec.confirmPwdPlaceholder"
@@ -1466,16 +1469,20 @@
           <input
             type="text"
             id="signupRecQuestionInput"
+            name="new_rec_question"
             class="lock-input"
             data-i18n-placeholder="sec.recQPlaceholder"
             placeholder="Recovery question (optional)"
+            autocomplete="off"
           />
           <input
             type="text"
             id="signupRecAnswerInput"
+            name="new_rec_answer"
             class="lock-input"
             data-i18n-placeholder="sec.recAPlaceholder"
             placeholder="Recovery answer (optional)"
+            autocomplete="off"
           />
           <div id="signupErrorText" class="lock-error"></div>
           <button class="btn btn-primary lock-submit" type="submit" data-i18n="signup.submitBtn">Create Account</button>
@@ -1585,12 +1592,12 @@
     </div>
   </div>
 
-  <script src="/js/rd-engine.js?v=24"></script>
-  <script src="/js/fd-engine.js?v=24"></script>
-  <script src="/js/pdf-parser.js?v=24"></script>
-  <script src="/js/api-client.js?v=24"></script>
-  <script src="/js/i18n.js?v=24"></script>
-  <script src="/js/app-lock.js?v=24"></script>
-  <script src="/js/app.js?v=24"></script>
+  <script src="/js/rd-engine.js?v=25"></script>
+  <script src="/js/fd-engine.js?v=25"></script>
+  <script src="/js/pdf-parser.js?v=25"></script>
+  <script src="/js/api-client.js?v=25"></script>
+  <script src="/js/i18n.js?v=25"></script>
+  <script src="/js/app-lock.js?v=25"></script>
+  <script src="/js/app.js?v=25"></script>
 </body>
 </html>
