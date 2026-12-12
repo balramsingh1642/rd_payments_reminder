@@ -283,12 +283,22 @@
     const usersCount = $("usersCountBadge");
     const userBadge = $("currentUserBadge");
     const adminBtn = $("openAdminBtn");
+    const alertBadge = $("adminAlertBadge");
     if (!lbl || !AppLock) return;
     const enabled = AppLock.isEnabled();
     const isAdmin = AppLock.isAuthenticated() && AppLock.isAdmin();
     lbl.textContent = enabled ? t("ctrl.lockNow") : t("ctrl.setLock");
     if (usersCount) usersCount.textContent = AppLock.getUsers().length;
     if (adminBtn) adminBtn.classList.toggle("hidden", !isAdmin);
+    if (alertBadge) {
+      const blockedUsers = AppLock.getUsers().filter((u) => u.disabled).length;
+      const alertEvents = AppLock.getAuditLog().filter((ev) =>
+        ev.action === "login_failed" || ev.action === "login_blocked" || ev.action === "auto_blocked" || ev.action === "user_created"
+      ).length;
+      const count = blockedUsers + Math.min(99, alertEvents);
+      alertBadge.textContent = count;
+      alertBadge.classList.toggle("hidden", !isAdmin || count === 0);
+    }
     if (userBadge) {
       const curUser = AppLock.getCurrentUser();
       if (enabled && !AppLock.locked && curUser) {
@@ -1795,14 +1805,16 @@
 
     // Security & App Lock (Multi-User)
     let secBioStatus = { supported: false, ipBlocked: false, reason: "" };
+    let secAddingNew = false;
 
     function syncSecurityFormMode(rawUserId, resetInputs = false) {
       const normId = String(rawUserId || "").trim().toLowerCase();
       const targetUser = AppLock.getUser(normId);
-      const isExisting = Boolean(targetUser);
+      const isExisting = Boolean(targetUser) && !secAddingNew;
+      const isAdmin = !AppLock.isEnabled() || AppLock.isAdmin();
       const bioSupported = secBioStatus.supported;
-      const bioRegisteredHere = targetUser ? AppLock.hasBiometric(targetUser.userId) : false;
-      const bioAnyForUser = targetUser ? AppLock.hasAnySyncedBiometric(targetUser.userId) : false;
+      const bioRegisteredHere = isExisting ? AppLock.hasBiometric(targetUser.userId) : false;
+      const bioAnyForUser = isExisting ? AppLock.hasAnySyncedBiometric(targetUser.userId) : false;
 
       if (resetInputs) {
         $("secDisplayNameInput").value = targetUser ? (targetUser.displayName || "") : "";
@@ -1811,6 +1823,16 @@
         $("secPasswordConfirm").value = "";
         $("secRecoveryQuestion").value = targetUser ? (targetUser.recoveryQuestion || "") : "";
         $("secRecoveryAnswer").value = "";
+      }
+
+      const catEl = $("secCategorySelect");
+      const catWrap = $("secCategoryWrap");
+      if (catEl) {
+        catEl.value = targetUser ? targetUser.role : "user";
+        catEl.disabled = AppLock.isEnabled() && !isAdmin;
+      }
+      if (catWrap) {
+        catWrap.classList.toggle("hidden", AppLock.isEnabled() && !isAdmin);
       }
 
       $("secCurrentPasswordWrap").classList.toggle("hidden", !isExisting);
@@ -1879,6 +1901,7 @@
     }
 
     async function openSecurityModal(selectedUserId = null) {
+      secAddingNew = false;
       await AppLock.syncFromServer({ lockIfNewlyEnabled: false });
       const enabled = AppLock.isEnabled();
       const isAdmin = !enabled || AppLock.isAdmin();
@@ -1928,6 +1951,7 @@
     });
 
     $("secAddNewUserBtn").addEventListener("click", () => {
+      secAddingNew = true;
       $("secUserIdInput").value = "";
       $("secDisplayNameInput").value = "";
       $("secCurrentPasswordInput").value = "";
@@ -1944,6 +1968,7 @@
     $("secUsersList").addEventListener("click", async (e) => {
       const selBtn = e.target.closest("[data-select-sec-user]");
       if (selBtn) {
+        secAddingNew = false;
         const uid = selBtn.dataset.selectSecUser;
         $("secUserIdInput").value = uid;
         syncSecurityFormMode(uid, true);
@@ -1996,6 +2021,7 @@
       e.preventDefault();
       const targetId = $("secUserIdInput").value.trim().toLowerCase();
       const displayName = $("secDisplayNameInput").value.trim();
+      const selectedRole = $("secCategorySelect") ? $("secCategorySelect").value : "user";
       const existingUser = AppLock.getUser(targetId);
       const curPwd = $("secCurrentPasswordInput").value;
       const p1 = $("secPasswordInput").value;
@@ -2011,16 +2037,18 @@
           throw new Error(t("err.adminRequired"));
         }
         let result;
-        if (existingUser) {
+        if (existingUser && !secAddingNew) {
           if (!curPwd) {
             throw new Error(t("err.enterCurPwd"));
           }
+          const roleArg = AppLock.isAdmin() ? selectedRole : existingUser.role;
           if (p1 || p2) {
             if (p1.length < 4) throw new Error(t("err.newPwdLen"));
             if (p1 !== p2) throw new Error(t("err.newPwdMismatch"));
             result = await AppLock.changePassword(curPwd, p1, {
               userId: targetId,
               displayName: displayName || existingUser.displayName,
+              role: roleArg,
               recoveryQuestion: recQ || null,
               recoveryAnswer: recA || null,
             });
@@ -2028,12 +2056,14 @@
             const ok = await AppLock.verifyPassword(curPwd, targetId);
             if (!ok) throw new Error(t("err.curPwdWrong"));
             const nameChanged = displayName && displayName !== existingUser.displayName;
-            if ((!recQ || recA.length < 2) && !nameChanged) {
+            const roleChanged = AppLock.isAdmin() && selectedRole !== existingUser.role;
+            if ((!recQ || recA.length < 2) && !nameChanged && !roleChanged) {
               throw new Error(t("err.pwdOrRec"));
             }
             result = await AppLock.setPassword(curPwd, {
               userId: targetId,
               displayName: displayName || existingUser.displayName,
+              role: roleArg,
               enableLock: true,
               recoveryQuestion: recQ || existingUser.recoveryQuestion || null,
               recoveryAnswer: recA.length >= 2 ? recA : null,
@@ -2041,15 +2071,20 @@
             });
           }
         } else {
+          if (AppLock.isReservedAdminId(targetId)) throw new Error(t("err.reservedAdminId"));
+          if (existingUser) throw new Error(t("err.userExists", { user: targetId }));
           if (p1.length < 4) throw new Error(t("err.pwdLen"));
           if (p1 !== p2) throw new Error(t("err.pwdMismatch"));
           result = await AppLock.setPassword(p1, {
             userId: targetId,
             displayName: displayName || targetId,
+            role: selectedRole,
             enableLock: true,
             recoveryQuestion: recQ || null,
             recoveryAnswer: recA || null,
+            createOnly: true,
           });
+          secAddingNew = false;
         }
 
         updateLockButtonUI();
@@ -2134,6 +2169,10 @@
     // --- Admin Control Center ---
     let adminActiveTab = "users";
     let adminResetTargetUid = "";
+    let adminCategoryFilter = "all";
+    let adminUserSearchText = "";
+    let adminAuditFilter = "all";
+    let adminAuditSearchText = "";
 
     function switchAdminTab(tabName) {
       adminActiveTab = tabName;
@@ -2159,8 +2198,20 @@
       $("adminStorageNotice").textContent =
         state.connectionMode === "api" ? t("admin.storageSqlite") : t("admin.storageLocal");
 
+      document.querySelectorAll("#adminUserCategoryFilter .chip").forEach((c) => {
+        c.classList.toggle("active", c.dataset.adminCat === adminCategoryFilter);
+      });
+
+      const uq = adminUserSearchText.trim().toLowerCase();
+      const filteredUsers = users.filter((u) => {
+        if (adminCategoryFilter === "blocked" && !u.disabled) return false;
+        if ((adminCategoryFilter === "admin" || adminCategoryFilter === "user") && u.role !== adminCategoryFilter) return false;
+        if (!uq) return true;
+        return u.userId.toLowerCase().includes(uq) || (u.displayName || "").toLowerCase().includes(uq);
+      });
+
       const tbody = $("adminUsersTableBody");
-      tbody.innerHTML = users
+      tbody.innerHTML = filteredUsers
         .map((u) => {
           const isCur = u.userId === activeId;
           const isAdm = u.role === "admin";
@@ -2172,21 +2223,27 @@
           const statusPill = u.disabled
             ? `<span class="pill pill-danger">${esc(t("admin.statusSuspended"))}</span>`
             : `<span class="pill pill-ok">${esc(t("admin.statusActive"))}</span>`;
-          const bioText = fpCount > 0 ? esc(t("admin.bioCount", { count: fpCount })) : `<span class="muted-text">${esc(t("admin.bioNone"))}</span>`;
+          const loginStats = t("admin.loginStats", { count: Number(u.loginCount || 0) });
+          const failBadge = Number(u.failedAttempts || 0) > 0
+            ? ` <span class="pill pill-warn">${esc(t("admin.failedCount", { count: u.failedAttempts }))}</span>`
+            : "";
+          const devInfo = [u.lastDevice, fpCount > 0 ? t("admin.bioCount", { count: fpCount }) : ""].filter(Boolean).join(" · ");
 
           return `
           <tr>
             <td class="mono-num"><strong>${esc(u.userId)}</strong>${isCur ? ` <span class="pill pill-ok">You</span>` : ""}</td>
             <td>${esc(u.displayName || u.userId)}</td>
             <td>${rolePill}</td>
-            <td>${statusPill}</td>
-            <td>${bioText}</td>
+            <td>${statusPill}${u.blockReason && u.disabled ? `<div class="muted-text" style="font-size:11px;">${esc(u.blockReason)}</div>` : ""}</td>
+            <td><div>${esc(loginStats)}${failBadge}</div><div class="muted-text" style="font-size:11px;">${esc(devInfo || t("admin.bioNone"))}</div></td>
             <td class="mono-num muted-text">${esc(lastLogin)}</td>
             <td class="right">
               <div class="action-group">
+                <button class="btn btn-sm ${u.disabled ? "btn-primary" : "btn-danger-outline"}" data-admin-toggle-suspend="${esc(u.userId)}" type="button">${esc(u.disabled ? t("admin.btnUnblock") : t("admin.btnBlock"))}</button>
+                <button class="btn btn-sm btn-ghost" data-admin-force-logout="${esc(u.userId)}" type="button">${esc(t("admin.btnForceLogout"))}</button>
                 <button class="btn btn-sm btn-ghost" data-admin-toggle-role="${esc(u.userId)}" type="button">${esc(isAdm ? t("admin.btnMakeUser") : t("admin.btnMakeAdmin"))}</button>
-                <button class="btn btn-sm btn-ghost" data-admin-toggle-suspend="${esc(u.userId)}" type="button">${esc(u.disabled ? t("admin.btnActivate") : t("admin.btnSuspend"))}</button>
                 <button class="btn btn-sm btn-secondary" data-admin-reset-pwd="${esc(u.userId)}" type="button">${esc(t("admin.btnResetPwd"))}</button>
+                <button class="btn btn-sm btn-ghost" data-admin-user-logs="${esc(u.userId)}" type="button">${esc(t("admin.btnViewLogs"))}</button>
                 ${fpCount > 0 ? `<button class="btn btn-sm btn-ghost" data-admin-clear-bio="${esc(u.userId)}" type="button">${esc(t("admin.btnClearBio"))}</button>` : ""}
                 ${users.length > 1 ? `<button class="btn btn-sm btn-danger-outline" data-admin-del-user="${esc(u.userId)}" type="button">${esc(t("btn.del"))}</button>` : ""}
               </div>
@@ -2194,6 +2251,30 @@
           </tr>`;
         })
         .join("");
+    }
+
+    function getFilteredAuditEvents() {
+      const audit = AppLock.getAuditLog();
+      const q = adminAuditSearchText.trim().toLowerCase();
+      return audit.filter((ev) => {
+        if (adminAuditFilter === "auth" && !["user_created", "login_password", "login_biometric", "password_updated"].includes(ev.action)) {
+          return false;
+        }
+        if (adminAuditFilter === "alerts" && !["login_failed", "login_blocked", "auto_blocked", "user_blocked", "admin_force_logout"].includes(ev.action)) {
+          return false;
+        }
+        if (adminAuditFilter === "admin" && !["user_blocked", "user_unblocked", "admin_user_updated", "admin_password_reset", "admin_force_logout", "user_removed", "policy_updated", "biometric_removed"].includes(ev.action)) {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          (ev.actor || "").toLowerCase().includes(q) ||
+          (ev.target || "").toLowerCase().includes(q) ||
+          (ev.action || "").toLowerCase().includes(q) ||
+          (ev.device || "").toLowerCase().includes(q) ||
+          (ev.detail || "").toLowerCase().includes(q)
+        );
+      });
     }
 
     async function renderAdminSecurity() {
@@ -2242,27 +2323,54 @@
         .join("");
 
       $("adminIdleTimeoutSelect").value = String(AppLock.getInactivityMinutes());
+      $("adminMaxFailedSelect").value = String(AppLock.getMaxFailedAttempts());
       $("adminRestrictDestructiveCheck").checked = restrictAdmin;
 
-      const audit = AppLock.getAuditLog();
+      const allAudit = AppLock.getAuditLog();
+      $("adminSecLogCount").textContent = allAudit.length;
+
+      document.querySelectorAll("#adminAuditFilterChips .chip").forEach((c) => {
+        c.classList.toggle("active", c.dataset.auditFilter === adminAuditFilter);
+      });
+
+      const filteredAudit = getFilteredAuditEvents();
       const auditEl = $("adminAuditList");
-      if (!audit.length) {
+      const activeId = AppLock.getCurrentUserId();
+      if (!filteredAudit.length) {
         auditEl.innerHTML = `<p class="muted-text" style="margin: 4px 0;">${esc(t("admin.auditEmpty"))}</p>`;
       } else {
-        auditEl.innerHTML = audit
-          .slice(0, 50)
-          .map(
-            (ev) => `
-            <div class="audit-row">
+        auditEl.innerHTML = filteredAudit
+          .slice(0, 80)
+          .map((ev) => {
+            const isAlert = ["login_failed", "login_blocked", "auto_blocked", "user_blocked"].includes(ev.action);
+            const subjectId = ev.target && AppLock.getUser(ev.target) ? ev.target : (AppLock.getUser(ev.actor) ? ev.actor : "");
+            const subjectUser = subjectId ? AppLock.getUser(subjectId) : null;
+            const canControlSubject = Boolean(subjectUser && subjectUser.userId !== activeId);
+            const devHost = [ev.device, ev.host].filter(Boolean).join(" · ");
+            const roleTag = ev.role ? `<span class="pill ${ev.role === "admin" ? "pill-blue" : ""}">${esc(ev.role)}</span>` : "";
+            const controlsHtml = canControlSubject
+              ? `
+                <button class="btn btn-sm ${subjectUser.disabled ? "btn-primary" : "btn-danger-outline"}" data-log-toggle-block="${esc(subjectUser.userId)}" type="button">${esc(subjectUser.disabled ? t("admin.btnUnblock") : t("admin.btnBlock"))}</button>
+                <button class="btn btn-sm btn-ghost" data-log-force-logout="${esc(subjectUser.userId)}" type="button">${esc(t("admin.btnForceLogout"))}</button>
+                <button class="btn btn-sm btn-secondary" data-log-reset-pwd="${esc(subjectUser.userId)}" type="button">${esc(t("admin.btnResetPwd"))}</button>
+              `
+              : "";
+            return `
+            <div class="audit-row ${isAlert ? "is-alert" : ""}">
               <div class="audit-meta">
-                <span class="pill pill-indigo">${esc(ev.action)}</span>
+                <span class="pill ${isAlert ? "pill-danger" : "pill-indigo"}">${esc(ev.action)}</span>
                 <strong class="mono-num">${esc(ev.actor)}</strong>
-                ${ev.target ? `<span class="mono-num">→ ${esc(ev.target)}</span>` : ""}
-                ${ev.detail ? `<span class="muted-text">(${esc(ev.detail)})</span>` : ""}
+                ${roleTag}
+                ${ev.target && ev.target !== ev.actor ? `<span class="mono-num">→ ${esc(ev.target)}</span>` : ""}
+                ${devHost ? `<span class="muted-text">[${esc(devHost)}]</span>` : ""}
+                ${ev.detail ? `<span class="muted-text">${esc(ev.detail)}</span>` : ""}
               </div>
-              <span class="mono-num muted-text">${esc(formatLotTimestamp(new Date(ev.ts).toISOString()))}</span>
-            </div>`
-          )
+              <div class="audit-right">
+                ${controlsHtml}
+                <span class="mono-num muted-text">${esc(formatLotTimestamp(new Date(ev.ts).toISOString()))}</span>
+              </div>
+            </div>`;
+          })
           .join("");
       }
     }
@@ -2360,13 +2468,40 @@
         const user = AppLock.getUser(uid);
         if (!user) return;
         try {
-          await AppLock.adminUpdateUser(uid, { disabled: !user.disabled });
+          const nextDisabled = !user.disabled;
+          await AppLock.adminUpdateUser(uid, { disabled: nextDisabled });
+          updateLockButtonUI();
           renderAdminUsers();
           await renderAdminSecurity();
-          showToast(t("admin.toastUserUpdated", { user: uid }));
+          showToast(t(nextDisabled ? "admin.toastUserBlocked" : "admin.toastUserUnblocked", { user: uid }));
         } catch (err) {
           showToast(err.message);
         }
+        return;
+      }
+
+      const forceLogoutBtn = e.target.closest("[data-admin-force-logout]");
+      if (forceLogoutBtn) {
+        const uid = forceLogoutBtn.dataset.adminForceLogout;
+        try {
+          await AppLock.forceLogoutUser(uid);
+          renderAdminUsers();
+          await renderAdminSecurity();
+          showToast(t("admin.toastForceLogout", { user: uid }));
+        } catch (err) {
+          showToast(err.message);
+        }
+        return;
+      }
+
+      const logsBtn = e.target.closest("[data-admin-user-logs]");
+      if (logsBtn) {
+        const uid = logsBtn.dataset.adminUserLogs;
+        adminAuditFilter = "all";
+        adminAuditSearchText = uid;
+        $("adminAuditSearch").value = uid;
+        switchAdminTab("security");
+        await renderAdminSecurity();
         return;
       }
 
@@ -2437,6 +2572,91 @@
       }
     });
 
+    $("adminUserCategoryFilter").addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-admin-cat]");
+      if (!chip) return;
+      adminCategoryFilter = chip.dataset.adminCat;
+      renderAdminUsers();
+    });
+    $("adminUserSearch").addEventListener("input", (e) => {
+      adminUserSearchText = e.target.value;
+      renderAdminUsers();
+    });
+
+    $("adminAuditFilterChips").addEventListener("click", async (e) => {
+      const chip = e.target.closest("[data-audit-filter]");
+      if (!chip) return;
+      adminAuditFilter = chip.dataset.auditFilter;
+      await renderAdminSecurity();
+    });
+    $("adminAuditSearch").addEventListener("input", async (e) => {
+      adminAuditSearchText = e.target.value;
+      await renderAdminSecurity();
+    });
+    $("adminAuditList").addEventListener("click", async (e) => {
+      if (!requireAdmin()) return;
+      const blkBtn = e.target.closest("[data-log-toggle-block]");
+      if (blkBtn) {
+        const uid = blkBtn.dataset.logToggleBlock;
+        const u = AppLock.getUser(uid);
+        if (!u) return;
+        try {
+          const nextDisabled = !u.disabled;
+          await AppLock.adminUpdateUser(uid, { disabled: nextDisabled });
+          updateLockButtonUI();
+          renderAdminUsers();
+          await renderAdminSecurity();
+          showToast(t(nextDisabled ? "admin.toastUserBlocked" : "admin.toastUserUnblocked", { user: uid }));
+        } catch (err) {
+          showToast(err.message);
+        }
+        return;
+      }
+      const kickBtn = e.target.closest("[data-log-force-logout]");
+      if (kickBtn) {
+        const uid = kickBtn.dataset.logForceLogout;
+        try {
+          await AppLock.forceLogoutUser(uid);
+          renderAdminUsers();
+          await renderAdminSecurity();
+          showToast(t("admin.toastForceLogout", { user: uid }));
+        } catch (err) {
+          showToast(err.message);
+        }
+        return;
+      }
+      const resetBtn = e.target.closest("[data-log-reset-pwd]");
+      if (resetBtn) {
+        const uid = resetBtn.dataset.logResetPwd;
+        adminResetTargetUid = uid;
+        $("adminResetTargetLabel").textContent = t("admin.resetTitleFor", { user: uid });
+        $("adminResetNewPwd").value = "";
+        $("adminResetKeyResult").classList.add("hidden");
+        $("adminPwdResetBox").classList.remove("hidden");
+        switchAdminTab("users");
+        $("adminResetNewPwd").focus();
+      }
+    });
+    $("adminExportAuditBtn").addEventListener("click", () => {
+      if (!requireAdmin()) return;
+      const events = getFilteredAuditEvents();
+      const headers = ["Timestamp", "Action", "Actor", "Role", "Target", "Device", "Host", "Detail"];
+      const lines = [headers.join(",")];
+      for (const ev of events) {
+        lines.push([
+          new Date(ev.ts).toISOString(),
+          ev.action,
+          ev.actor,
+          ev.role || "",
+          ev.target || "",
+          ev.device || "",
+          ev.host || "",
+          ev.detail || "",
+        ].map(toCsvCell).join(","));
+      }
+      downloadBlob("rd_security_audit_logs.csv", lines.join("\n"), "text/csv;charset=utf-8");
+    });
+
     $("adminCreateUserForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!requireAdmin()) return;
@@ -2449,6 +2669,7 @@
       const p2 = $("adminNewConfirm").value;
       try {
         if (!uid) throw new Error(t("err.enterUserId"));
+        if (AppLock.isReservedAdminId(uid)) throw new Error(t("err.reservedAdminId"));
         if (AppLock.getUser(uid)) throw new Error(t("err.userExists", { user: uid }));
         if (p1.length < 4) throw new Error(t("err.pwdLen"));
         if (p1 !== p2) throw new Error(t("err.pwdMismatch"));
@@ -2458,6 +2679,7 @@
           role,
           enableLock: true,
           rotateRecoveryKey: true,
+          createOnly: true,
         });
         $("adminCreateUserForm").reset();
         updateLockButtonUI();
@@ -2479,8 +2701,13 @@
     $("adminSavePolicyBtn").addEventListener("click", async () => {
       if (!requireAdmin()) return;
       const mins = Number($("adminIdleTimeoutSelect").value);
+      const maxFail = Number($("adminMaxFailedSelect").value);
       const restrict = $("adminRestrictDestructiveCheck").checked;
-      await AppLock.setSecurityPolicy({ inactivityMinutes: mins, restrictDestructiveToAdmin: restrict });
+      await AppLock.setSecurityPolicy({
+        inactivityMinutes: mins,
+        restrictDestructiveToAdmin: restrict,
+        maxFailedAttempts: maxFail,
+      });
       await renderAdminSecurity();
       showToast(t("admin.toastPolicySaved"));
     });
@@ -2557,6 +2784,7 @@
       errEl.textContent = "";
       const uid = $("signupUserIdInput").value.trim().toLowerCase();
       const displayName = $("signupDisplayNameInput").value.trim();
+      const role = $("signupCategorySelect") ? $("signupCategorySelect").value : "admin";
       const p1 = $("signupPasswordInput").value;
       const p2 = $("signupConfirmInput").value;
       const recQ = $("signupRecQuestionInput").value.trim();
@@ -2564,15 +2792,19 @@
 
       try {
         if (!uid) throw new Error(t("err.enterUserId"));
+        if (AppLock.isReservedAdminId(uid)) throw new Error(t("err.reservedAdminId"));
+        if (AppLock.getUser(uid)) throw new Error(t("err.userExists", { user: uid }));
         if (p1.length < 4) throw new Error(t("err.pwdLen"));
         if (p1 !== p2) throw new Error(t("err.pwdMismatch"));
         const res = await AppLock.setPassword(p1, {
           userId: uid,
           displayName: displayName || uid,
+          role,
           enableLock: true,
           recoveryQuestion: recQ || null,
           recoveryAnswer: recA || null,
           rotateRecoveryKey: true,
+          createOnly: true,
         });
         AppLock.locked = false;
         state.isDemoSession = false;
@@ -2593,13 +2825,22 @@
       }
     });
 
+    $("lockUserIdInput").addEventListener("input", (e) => {
+      const matched = AppLock.getUser(e.target.value.trim());
+      if (matched && $("lockCategorySelect")) {
+        $("lockCategorySelect").value = matched.role;
+      }
+    });
+
     $("lockUnlockForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const errEl = $("lockErrorText");
+      const cat = $("lockCategorySelect") ? $("lockCategorySelect").value : "";
       try {
         const user = await AppLock.unlockWithPassword(
           $("lockPasswordInput").value,
-          $("lockUserIdInput").value
+          $("lockUserIdInput").value,
+          cat
         );
         errEl.textContent = "";
         showToast(t("toast.unlockedAs", { user: user.displayName || user.userId }));
@@ -2610,9 +2851,10 @@
 
     $("lockBiometricBtn").addEventListener("click", async () => {
       const errEl = $("lockErrorText");
+      const cat = $("lockCategorySelect") ? $("lockCategorySelect").value : "";
       try {
         const typedId = $("lockUserIdInput").value.trim() || null;
-        const user = await AppLock.unlockWithBiometric(typedId);
+        const user = await AppLock.unlockWithBiometric(typedId, cat);
         errEl.textContent = "";
         showToast(t("toast.unlockedAs", { user: user.displayName || user.userId }));
       } catch (err) {

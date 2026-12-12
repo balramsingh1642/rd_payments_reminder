@@ -141,7 +141,8 @@
   }
 
   function detectDeviceLabel() {
-    const ua = (global.navigator && navigator.userAgent) || "";
+    const nav = global.navigator || (typeof navigator !== "undefined" ? navigator : null);
+    const ua = (nav && nav.userAgent) || "";
     if (/iPhone/i.test(ua)) return "iPhone";
     if (/iPad/i.test(ua)) return "iPad";
     if (/Android/i.test(ua)) return "Android";
@@ -211,6 +212,11 @@
         displayName: String(u.displayName || u.userId).trim(),
         role: u.role === "admin" ? "admin" : "user",
         disabled: Boolean(u.disabled),
+        blockedAt: Number(u.blockedAt || 0),
+        blockReason: String(u.blockReason || ""),
+        sessionEpoch: Number(u.sessionEpoch || 0),
+        loginCount: Number(u.loginCount || 0),
+        lastDevice: String(u.lastDevice || ""),
         lastLoginAt: Number(u.lastLoginAt || 0),
         failedAttempts: Number(u.failedAttempts || 0),
         webauthnCredentials: Array.isArray(u.webauthnCredentials) ? u.webauthnCredentials.filter((c) => c && c.id) : [],
@@ -223,7 +229,9 @@
     const mins = Number(cfg.inactivityMinutes);
     cfg.inactivityMinutes = Number.isFinite(mins) && mins >= 0 ? mins : 3;
     cfg.restrictDestructiveToAdmin = cfg.restrictDestructiveToAdmin !== false;
-    cfg.auditLog = Array.isArray(cfg.auditLog) ? cfg.auditLog.slice(0, 100) : [];
+    const maxFail = Number(cfg.maxFailedAttempts);
+    cfg.maxFailedAttempts = Number.isFinite(maxFail) && maxFail >= 0 ? maxFail : 5;
+    cfg.auditLog = Array.isArray(cfg.auditLog) ? cfg.auditLog.slice(0, 200) : [];
     return cfg;
   }
 
@@ -293,7 +301,10 @@
     }
 
     _usersFingerprint(cfg) {
-      return (cfg.users || []).map((u) => `${u.userId}:${u.passwordHash || ""}`).sort().join("|");
+      return (cfg.users || [])
+        .map((u) => `${u.userId}:${u.passwordHash || ""}:${u.disabled ? 1 : 0}:${u.sessionEpoch || 0}`)
+        .sort()
+        .join("|");
     }
 
     async syncFromServer({ lockIfNewlyEnabled = false, force = false } = {}) {
@@ -325,13 +336,17 @@
         if (remoteHasAuth) {
           const nextSig = this._usersFingerprint(this.config);
           const usersChanged = prevSig && nextSig !== prevSig;
-          const activeMissing = this.currentUserId && !this.getUser(this.currentUserId);
-          if (!wasEnabled || usersChanged || activeMissing || lockIfNewlyEnabled) {
+          const activeUser = this.currentUserId ? this.getUser(this.currentUserId) : null;
+          const activeMissing = Boolean(this.currentUserId && !activeUser);
+          const activeDisabled = Boolean(activeUser && activeUser.disabled);
+          if (!wasEnabled || usersChanged || activeMissing || activeDisabled || lockIfNewlyEnabled) {
             this.locked = true;
             this._applyLockDOM(
-              usersChanged || activeMissing
-                ? tr("lock.reasonRemoteUpdate", "Security settings updated on another device.")
-                : tr("lock.reasonBoot", "App is locked. Verify password or fingerprint to continue.")
+              activeDisabled
+                ? tr("err.userSuspended", "This account has been suspended by an Administrator.")
+                : (usersChanged || activeMissing
+                    ? tr("lock.reasonRemoteUpdate", "Security settings updated on another device.")
+                    : tr("lock.reasonBoot", "App is locked. Verify password or fingerprint to continue."))
             );
           } else if (this._onStateChange) {
             this._onStateChange(this.locked);
@@ -389,6 +404,14 @@
       return this.getUsers().filter((u) => u.role === "admin" && !u.disabled);
     }
 
+    hasAdminCredentials() {
+      return this.getUsers().some((u) => u.role === "admin");
+    }
+
+    isReservedAdminId(userId) {
+      return normalizeUserId(userId) === "admin" && (this.hasAdminCredentials() || Boolean(this.getUser("admin")));
+    }
+
     getInactivityMinutes() {
       const mins = Number(this.config.inactivityMinutes);
       return Number.isFinite(mins) && mins >= 0 ? mins : 3;
@@ -398,27 +421,37 @@
       return this.config.restrictDestructiveToAdmin !== false;
     }
 
+    getMaxFailedAttempts() {
+      const m = Number(this.config.maxFailedAttempts);
+      return Number.isFinite(m) && m >= 0 ? m : 5;
+    }
+
     getAuditLog() {
       return Array.isArray(this.config.auditLog) ? this.config.auditLog : [];
     }
 
-    _withAuditEntry(cfg, action, target = "", detail = "", actorOverride = null) {
+    _withAuditEntry(cfg, action, target = "", detail = "", actorOverride = null, extra = {}) {
+      const actorId = actorOverride || this.getCurrentUserId() || "system";
+      const actorObj = (cfg.users || []).find((u) => u.userId === actorId) || this.getUser(actorId);
       const entry = {
         ts: Date.now(),
-        actor: actorOverride || this.getCurrentUserId() || "system",
+        actor: actorId,
         action: String(action || "event"),
         target: String(target || ""),
         detail: String(detail || ""),
+        device: extra.device || detectDeviceLabel(),
+        host: extra.host || ((global.location && global.location.hostname) || "local"),
+        role: extra.role || (actorObj ? actorObj.role : ""),
       };
       const prev = Array.isArray(cfg.auditLog) ? cfg.auditLog : [];
       return {
         ...cfg,
-        auditLog: [entry, ...prev].slice(0, 100),
+        auditLog: [entry, ...prev].slice(0, 200),
       };
     }
 
-    async logAudit(action, target = "", detail = "") {
-      await this._saveConfig(this._withAuditEntry(this.config, action, target, detail));
+    async logAudit(action, target = "", detail = "", actorOverride = null, extra = {}) {
+      await this._saveConfig(this._withAuditEntry(this.config, action, target, detail, actorOverride, extra));
     }
 
     async clearAuditLog() {
@@ -431,24 +464,28 @@
       });
     }
 
-    async setSecurityPolicy({ inactivityMinutes, restrictDestructiveToAdmin } = {}) {
+    async setSecurityPolicy({ inactivityMinutes, restrictDestructiveToAdmin, maxFailedAttempts } = {}) {
       if (this.isEnabled() && !this.isAdmin()) {
         throw new Error(tr("err.adminRequired", "Administrator permission required."));
       }
       const nextMins = Number(inactivityMinutes);
       const validMins = Number.isFinite(nextMins) && nextMins >= 0 ? nextMins : this.getInactivityMinutes();
+      const nextMaxFail = Number(maxFailedAttempts);
+      const validMaxFail = Number.isFinite(nextMaxFail) && nextMaxFail >= 0 ? nextMaxFail : this.getMaxFailedAttempts();
+      const nextRestrict =
+        typeof restrictDestructiveToAdmin === "boolean"
+          ? restrictDestructiveToAdmin
+          : this.isDestructiveRestrictedToAdmin();
       const nextCfg = this._withAuditEntry(
         {
           ...this.config,
           inactivityMinutes: validMins,
-          restrictDestructiveToAdmin:
-            typeof restrictDestructiveToAdmin === "boolean"
-              ? restrictDestructiveToAdmin
-              : this.isDestructiveRestrictedToAdmin(),
+          restrictDestructiveToAdmin: nextRestrict,
+          maxFailedAttempts: validMaxFail,
         },
         "policy_updated",
         "security",
-        `idle=${validMins}m, adminOnly=${typeof restrictDestructiveToAdmin === "boolean" ? restrictDestructiveToAdmin : this.isDestructiveRestrictedToAdmin()}`
+        `idle=${validMins}m, adminOnly=${nextRestrict}, maxFail=${validMaxFail}`
       );
       await this._saveConfig(nextCfg);
     }
@@ -584,9 +621,12 @@
 
         const userEl = document.getElementById("lockUserIdInput");
         const pwdEl = document.getElementById("lockPasswordInput");
+        const catEl = document.getElementById("lockCategorySelect");
         if (userEl) {
           const defId = this.getDefaultUserIdForPrompt();
           if (!userEl.value.trim() && defId) userEl.value = defId;
+          const defUser = this.getUser(userEl.value.trim());
+          if (catEl && defUser) catEl.value = defUser.role;
         }
         if (pwdEl) pwdEl.value = "";
         const focusTarget = userEl && !userEl.value.trim() ? userEl : pwdEl;
@@ -674,6 +714,7 @@
         recoveryQuestion = null,
         recoveryAnswer = null,
         rotateRecoveryKey = true,
+        createOnly = false,
       } = {}
     ) {
       const targetId = normalizeUserId(userId || this.getCurrentUserId() || "admin");
@@ -685,14 +726,22 @@
         throw new Error(tr("err.pwdLen", "Password must be at least 4 characters."));
       }
 
-      const salt = randomSalt();
-      const passwordHash = await hashSecret(pwd, salt);
       const users = [...this.getUsers()];
       const idx = users.findIndex((u) => u.userId === targetId);
+      const isNewUser = idx < 0;
+      if ((isNewUser || createOnly) && this.isReservedAdminId(targetId)) {
+        throw new Error(tr("err.reservedAdminId", "Admin credentials already exist. You cannot create a new login named 'admin'."));
+      }
+      if (createOnly && !isNewUser) {
+        throw new Error(tr("err.userExists", `User ID "${targetId}" already exists.`));
+      }
+
+      const salt = randomSalt();
+      const passwordHash = await hashSecret(pwd, salt);
       const prev = idx >= 0 ? users[idx] : {};
 
-      const isNewUser = idx < 0;
-      const requestedRole = role === "admin" || role === "user" ? role : null;
+      const canSetRole = !this.isEnabled() || this.isAdmin();
+      const requestedRole = canSetRole && (role === "admin" || role === "user") ? role : null;
       const nextRole =
         users.length === 0 || !users.some((u) => u.role === "admin" && !u.disabled)
           ? "admin"
@@ -704,6 +753,11 @@
         displayName: String(displayName || prev.displayName || targetId).trim(),
         role: nextRole,
         disabled: Boolean(prev.disabled),
+        blockedAt: Number(prev.blockedAt || 0),
+        blockReason: String(prev.blockReason || ""),
+        sessionEpoch: Number(prev.sessionEpoch || 0),
+        loginCount: isNewUser ? 1 : Number(prev.loginCount || 0),
+        lastDevice: detectDeviceLabel(),
         webauthnCredentials: Array.isArray(prev.webauthnCredentials) ? prev.webauthnCredentials : [],
         createdAt: prev.createdAt || Date.now(),
         updatedAt: Date.now(),
@@ -741,7 +795,8 @@
         isNewUser ? "user_created" : "password_updated",
         targetId,
         `role=${nextUser.role}`,
-        this.getCurrentUserId() || targetId
+        this.getCurrentUserId() || targetId,
+        { role: nextUser.role }
       );
       await this._saveConfig(nextCfg);
 
@@ -757,7 +812,7 @@
       return { recoveryKey: plainRecoveryKey, user: nextUser };
     }
 
-    async adminUpdateUser(userId, { displayName, role, disabled } = {}) {
+    async adminUpdateUser(userId, { displayName, role, disabled, blockReason } = {}) {
       if (this.isEnabled() && !this.isAdmin()) {
         throw new Error(tr("err.adminRequired", "Administrator permission required."));
       }
@@ -778,16 +833,51 @@
         throw new Error(tr("err.needOneAdmin", "At least one active Admin account must remain."));
       }
 
+      const wasDisabled = Boolean(cur.disabled);
       users[idx] = {
         ...cur,
         displayName: displayName !== undefined ? String(displayName || cur.userId).trim() : cur.displayName,
         role: nextRole,
         disabled: nextDisabled,
+        blockedAt: nextDisabled ? (cur.blockedAt || Date.now()) : 0,
+        blockReason: nextDisabled
+          ? String(blockReason !== undefined ? blockReason : (cur.blockReason || "Blocked by Administrator"))
+          : "",
+        sessionEpoch: nextDisabled && !wasDisabled ? Number(cur.sessionEpoch || 0) + 1 : Number(cur.sessionEpoch || 0),
+        failedAttempts: !nextDisabled && wasDisabled ? 0 : Number(cur.failedAttempts || 0),
         updatedAt: Date.now(),
       };
-      const detailParts = [`role=${nextRole}`, `status=${nextDisabled ? "suspended" : "active"}`];
-      await this._saveConfig(this._withAuditEntry({ ...this.config, users }, "admin_user_updated", norm, detailParts.join(", ")));
+      const actionName =
+        nextDisabled && !wasDisabled
+          ? "user_blocked"
+          : (!nextDisabled && wasDisabled ? "user_unblocked" : "admin_user_updated");
+      const detailParts = [`role=${nextRole}`, `status=${nextDisabled ? "blocked" : "active"}`];
+      await this._saveConfig(
+        this._withAuditEntry({ ...this.config, users }, actionName, norm, detailParts.join(", "))
+      );
       return users[idx];
+    }
+
+    async forceLogoutUser(userId) {
+      if (this.isEnabled() && !this.isAdmin()) {
+        throw new Error(tr("err.adminRequired", "Administrator permission required."));
+      }
+      const norm = normalizeUserId(userId);
+      const users = [...this.getUsers()];
+      const idx = users.findIndex((u) => u.userId === norm);
+      if (idx < 0) throw new Error(tr("err.userNotFound", "User ID not found."));
+      users[idx] = {
+        ...users[idx],
+        sessionEpoch: Number(users[idx].sessionEpoch || 0) + 1,
+        updatedAt: Date.now(),
+      };
+      await this._saveConfig(
+        this._withAuditEntry({ ...this.config, users }, "admin_force_logout", norm, "Session revoked by Admin")
+      );
+      if (norm === this.currentUserId) {
+        this.lock(tr("lock.reasonRemoteUpdate", "Signed out by Administrator."));
+      }
+      return true;
     }
 
     async adminResetUserPassword(userId, newPassword) {
@@ -877,30 +967,80 @@
       return verifySecretHash(norm, u.recoveryKeySalt, u.recoveryKeyHash);
     }
 
-    async unlockWithPassword(candidate, userId = null) {
+    async unlockWithPassword(candidate, userId = null, expectedCategory = "") {
       const normId = normalizeUserId(userId || this.getDefaultUserIdForPrompt());
       if (!normId) {
         throw new Error(tr("err.enterUserId", "Please enter your User ID."));
       }
       const user = this.getUser(normId);
       if (!user) {
+        await this.logAudit("login_failed", normId, "Unknown User ID", normId);
         throw new Error(tr("err.invalidLogin", "Invalid User ID or password."));
       }
+      if (expectedCategory && (expectedCategory === "admin" || expectedCategory === "user") && user.role !== expectedCategory) {
+        await this.logAudit("login_failed", normId, `Category mismatch (${expectedCategory})`, normId, { role: user.role });
+        throw new Error(tr("err.categoryMismatch", "Selected login category (User / Admin) does not match this User ID."));
+      }
       if (user.disabled) {
+        await this.logAudit("login_blocked", normId, user.blockReason || "Attempted login while blocked", normId, { role: user.role });
         throw new Error(tr("err.userSuspended", "This account has been suspended by an Administrator."));
       }
       const ok = await this.verifyPassword(candidate, normId);
       if (!ok) {
-        const users = this.getUsers().map((u) =>
-          u.userId === normId ? { ...u, failedAttempts: Number(u.failedAttempts || 0) + 1 } : u
+        const maxFail = this.getMaxFailedAttempts();
+        const nextAttempts = Number(user.failedAttempts || 0) + 1;
+        const canAutoBlock =
+          maxFail > 0 &&
+          nextAttempts >= maxFail &&
+          (user.role !== "admin" || this.getAdmins().length > 1);
+        const users = this.getUsers().map((u) => {
+          if (u.userId !== normId) return u;
+          return {
+            ...u,
+            failedAttempts: nextAttempts,
+            disabled: canAutoBlock ? true : Boolean(u.disabled),
+            blockedAt: canAutoBlock ? Date.now() : Number(u.blockedAt || 0),
+            blockReason: canAutoBlock ? `Auto-blocked after ${nextAttempts} failed attempts` : (u.blockReason || ""),
+          };
+        });
+        await this._saveConfig(
+          this._withAuditEntry(
+            { ...this.config, users },
+            canAutoBlock ? "auto_blocked" : "login_failed",
+            normId,
+            canAutoBlock ? `Blocked after ${nextAttempts} failed tries` : `Wrong password (try #${nextAttempts})`,
+            normId,
+            { role: user.role }
+          )
         );
-        await this._saveConfig(this._withAuditEntry({ ...this.config, users }, "login_failed", normId, "Wrong password", normId));
-        throw new Error(tr("err.invalidLogin", "Invalid User ID or password."));
+        throw new Error(
+          canAutoBlock
+            ? tr("err.userSuspended", "This account has been suspended by an Administrator.")
+            : tr("err.invalidLogin", "Invalid User ID or password.")
+        );
       }
+      const dev = detectDeviceLabel();
       const users = this.getUsers().map((u) =>
-        u.userId === normId ? { ...u, failedAttempts: 0, lastLoginAt: Date.now() } : u
+        u.userId === normId
+          ? {
+              ...u,
+              failedAttempts: 0,
+              lastLoginAt: Date.now(),
+              lastDevice: dev,
+              loginCount: Number(u.loginCount || 0) + 1,
+            }
+          : u
       );
-      await this._saveConfig(this._withAuditEntry({ ...this.config, users }, "login_password", normId, "Unlocked via password", normId));
+      await this._saveConfig(
+        this._withAuditEntry(
+          { ...this.config, users },
+          "login_password",
+          normId,
+          `Unlocked via password (${user.role})`,
+          normId,
+          { role: user.role, device: dev }
+        )
+      );
       this.currentUserId = user.userId;
       this.setLastUserId(user.userId);
       this.locked = false;
@@ -1072,18 +1212,32 @@
       return { verified: true, user };
     }
 
-    async unlockWithBiometric(userId = null) {
+    async unlockWithBiometric(userId = null, expectedCategory = "") {
       const res = await this.verifyBiometricAssertion(userId);
+      if (expectedCategory && (expectedCategory === "admin" || expectedCategory === "user") && res.user.role !== expectedCategory) {
+        await this.logAudit("login_failed", res.user.userId, `Category mismatch (${expectedCategory})`, res.user.userId, { role: res.user.role });
+        throw new Error(tr("err.categoryMismatch", "Selected login category (User / Admin) does not match this User ID."));
+      }
+      const dev = detectDeviceLabel();
       const users = this.getUsers().map((u) =>
-        u.userId === res.user.userId ? { ...u, failedAttempts: 0, lastLoginAt: Date.now() } : u
+        u.userId === res.user.userId
+          ? {
+              ...u,
+              failedAttempts: 0,
+              lastLoginAt: Date.now(),
+              lastDevice: dev,
+              loginCount: Number(u.loginCount || 0) + 1,
+            }
+          : u
       );
       await this._saveConfig(
         this._withAuditEntry(
           { ...this.config, users },
           "login_biometric",
           res.user.userId,
-          "Unlocked via Fingerprint / Touch ID",
-          res.user.userId
+          `Unlocked via Fingerprint (${res.user.role})`,
+          res.user.userId,
+          { role: res.user.role, device: dev }
         )
       );
       this.currentUserId = res.user.userId;

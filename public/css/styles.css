@@ -1469,23 +1469,36 @@ body.app-locked .modal-backdrop {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 210px;
+  max-height: 280px;
   overflow-y: auto;
 }
 
 .audit-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-muted);
   font-size: 12px;
 }
 
+.audit-row.is-alert {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+}
+
 .audit-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.audit-right {
   display: flex;
   align-items: center;
   gap: 6px;
