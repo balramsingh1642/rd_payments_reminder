@@ -19,7 +19,7 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/css/styles.css?v=17" />
+  <link rel="stylesheet" href="/css/styles.css?v=18" />
 </head>
 <body>
   <div class="app-shell">
@@ -80,6 +80,10 @@
 
         <button id="openUsersBtn" class="btn btn-ghost" type="button" data-i18n-title="ctrl.usersTitle" title="Manage multiple login User IDs, passwords, and fingerprints">
           👥 <span data-i18n="ctrl.users">Users</span> (<span id="usersCountBadge">0</span>)
+        </button>
+
+        <button id="openAdminBtn" class="btn btn-secondary hidden" type="button" data-i18n-title="ctrl.adminTitle" title="Admin Console: manage user roles, security policy, audit log &amp; RD accounts">
+          🛡️ <span data-i18n="ctrl.admin">Admin</span>
         </button>
       </div>
     </header>
@@ -843,7 +847,10 @@
         <div class="full users-panel" id="secUsersWrap">
           <div class="users-panel-head">
             <strong data-i18n="sec.usersTitle">Login Users (Multi-User Access)</strong>
-            <button id="secAddNewUserBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="sec.addNewUserBtn">+ Add New User</button>
+            <div class="action-group">
+              <button id="secOpenAdminBtn" class="btn btn-sm btn-ghost hidden" type="button" data-i18n="sec.openAdminBtn">🛡️ Admin Console</button>
+              <button id="secAddNewUserBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="sec.addNewUserBtn">+ Add New User</button>
+            </div>
           </div>
           <div id="secUsersList" class="users-list-box"></div>
         </div>
@@ -913,6 +920,215 @@
           <button id="secSubmitBtn" class="btn btn-primary" type="submit" data-i18n="sec.saveEnable">Save &amp; Enable Lock</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Admin Console -->
+  <div id="adminModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="adminModalTitle" data-i18n="admin.title">Admin Control Center</h2>
+          <p class="muted-text" data-i18n="admin.subtitle">Manage created login accounts, roles, security policies, audit logs, and RD accounts.</p>
+        </div>
+        <button class="icon-close" data-close-modal="adminModal" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="admin-tabs" role="tablist">
+          <button id="adminTabBtnUsers" class="chip active" data-admin-tab="users" type="button" data-i18n="admin.tabUsers">Users &amp; Roles</button>
+          <button id="adminTabBtnSecurity" class="chip" data-admin-tab="security" type="button" data-i18n="admin.tabSecurity">Security &amp; Audit</button>
+          <button id="adminTabBtnAccounts" class="chip" data-admin-tab="accounts" type="button" data-i18n="admin.tabAccounts">RD Accounts Manager</button>
+        </div>
+
+        <!-- Admin Tab 1: Users & Roles -->
+        <div id="adminPaneUsers" class="admin-pane">
+          <div class="admin-kpi-grid">
+            <div class="admin-kpi-box">
+              <span class="kpi-label" data-i18n="admin.kpiUsers">Total Users</span>
+              <strong id="adminKpiTotalUsers" class="stat-num">0</strong>
+            </div>
+            <div class="admin-kpi-box">
+              <span class="kpi-label" data-i18n="admin.kpiAdmins">Active Admins</span>
+              <strong id="adminKpiAdmins" class="stat-num text-ok">0</strong>
+            </div>
+            <div class="admin-kpi-box">
+              <span class="kpi-label" data-i18n="admin.kpiSuspended">Suspended</span>
+              <strong id="adminKpiSuspended" class="stat-num text-danger">0</strong>
+            </div>
+            <div class="admin-kpi-box">
+              <span class="kpi-label" data-i18n="admin.kpiBio">Fingerprints</span>
+              <strong id="adminKpiBio" class="stat-num">0</strong>
+            </div>
+          </div>
+
+          <div id="adminStorageNotice" class="status-info-box"></div>
+
+          <div id="adminPwdResetBox" class="admin-reset-box hidden">
+            <div>
+              <strong id="adminResetTargetLabel">Reset Password</strong>
+              <p class="muted-text" data-i18n="admin.resetPwdHint">Set a new temporary password for this user and copy the generated recovery key.</p>
+            </div>
+            <div class="admin-reset-controls">
+              <input type="password" id="adminResetNewPwd" class="input-compact" minlength="4" data-i18n-placeholder="sec.pwdPlaceholder" placeholder="New password (min 4 chars)" />
+              <button id="adminResetConfirmBtn" class="btn btn-sm btn-primary" type="button" data-i18n="admin.resetConfirmBtn">Set Password</button>
+              <button id="adminResetCancelBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btn.cancel">Cancel</button>
+            </div>
+            <div id="adminResetKeyResult" class="recovery-key-box hidden">
+              <div>
+                <strong data-i18n="sec.saveBackupKey">Backup Recovery Key:</strong>
+                <code id="adminResetKeyCode" class="mono-num"></code>
+              </div>
+              <button id="adminCopyResetKeyBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="sec.copyKey">Copy Key</button>
+            </div>
+          </div>
+
+          <div class="table-wrap preview-table-wrap">
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th data-i18n="admin.thUser">User ID</th>
+                  <th data-i18n="admin.thName">Display Name</th>
+                  <th data-i18n="admin.thRole">Role</th>
+                  <th data-i18n="admin.thStatus">Status</th>
+                  <th data-i18n="admin.thBio">Biometric</th>
+                  <th data-i18n="admin.thLastLogin">Last Login</th>
+                  <th class="right" data-i18n="th.actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adminUsersTableBody"></tbody>
+            </table>
+          </div>
+
+          <div class="divider" style="margin: 14px 0;"></div>
+          <h3 style="margin: 0 0 8px; font-size: 14px;" data-i18n="admin.createUserTitle">Create New Login Account</h3>
+          <form id="adminCreateUserForm" class="form-grid">
+            <label class="form-field">
+              <span data-i18n="sec.userIdLabel">User ID *</span>
+              <input type="text" id="adminNewUserId" required minlength="2" maxlength="32" pattern="[A-Za-z0-9._-]{2,32}" data-i18n-placeholder="sec.userIdPlaceholder" placeholder="e.g. rahul" autocomplete="off" autocapitalize="none" spellcheck="false" />
+            </label>
+            <label class="form-field">
+              <span data-i18n="sec.displayNameLabel">Display Name</span>
+              <input type="text" id="adminNewDisplayName" maxlength="40" data-i18n-placeholder="sec.displayNamePlaceholder" placeholder="e.g. Rahul Sharma" />
+            </label>
+            <label class="form-field">
+              <span data-i18n="admin.roleLabel">Account Role *</span>
+              <select id="adminNewRole">
+                <option value="user" data-i18n="admin.roleUser">Standard User</option>
+                <option value="admin" data-i18n="admin.roleAdmin">Administrator</option>
+              </select>
+            </label>
+            <label class="form-field">
+              <span data-i18n="sec.appPwd">Password (min 4 chars) *</span>
+              <input type="password" id="adminNewPassword" required minlength="4" data-i18n-placeholder="sec.pwdPlaceholder" placeholder="Enter password" autocomplete="new-password" />
+            </label>
+            <label class="form-field">
+              <span data-i18n="sec.confirmPwd">Confirm Password *</span>
+              <input type="password" id="adminNewConfirm" required minlength="4" data-i18n-placeholder="sec.confirmPwdPlaceholder" placeholder="Confirm password" autocomplete="new-password" />
+            </label>
+            <div class="form-field" style="justify-content: flex-end;">
+              <button class="btn btn-primary" type="submit" data-i18n="admin.createUserBtn">+ Create User</button>
+            </div>
+            <div id="adminCreateUserErr" class="full validation-msg hidden"></div>
+          </form>
+        </div>
+
+        <!-- Admin Tab 2: Security & Audit -->
+        <div id="adminPaneSecurity" class="admin-pane hidden">
+          <h3 style="margin: 0 0 8px; font-size: 14px;" data-i18n="admin.healthTitle">Security Checklist</h3>
+          <div id="adminHealthList" class="health-list"></div>
+
+          <div class="divider" style="margin: 14px 0;"></div>
+          <h3 style="margin: 0 0 8px; font-size: 14px;" data-i18n="admin.policyTitle">Access &amp; Lock Policies</h3>
+          <div class="form-grid">
+            <label class="form-field">
+              <span data-i18n="admin.idleLabel">Auto-Lock Inactivity Timeout</span>
+              <select id="adminIdleTimeoutSelect">
+                <option value="1" data-i18n="admin.idle1">1 minute</option>
+                <option value="3" data-i18n="admin.idle3">3 minutes (Recommended)</option>
+                <option value="5" data-i18n="admin.idle5">5 minutes</option>
+                <option value="10" data-i18n="admin.idle10">10 minutes</option>
+                <option value="15" data-i18n="admin.idle15">15 minutes</option>
+                <option value="0" data-i18n="admin.idle0">Manual Lock Only</option>
+              </select>
+            </label>
+            <div class="form-field" style="justify-content: flex-end;">
+              <label class="radio-inline">
+                <input type="checkbox" id="adminRestrictDestructiveCheck" checked />
+                <span data-i18n="admin.restrictCheck">Only Admins can delete lots, delete A/C, reset data, or manage users</span>
+              </label>
+            </div>
+            <div class="full backup-row">
+              <div class="action-group">
+                <button id="adminSavePolicyBtn" class="btn btn-primary btn-sm" type="button" data-i18n="admin.savePolicyBtn">Save Security Policy</button>
+                <button id="adminLockNowBtn" class="btn btn-secondary btn-sm" type="button" data-i18n="admin.lockNowBtn">🔒 Lock Screen Now</button>
+                <button id="adminBackupJsonBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="settings.exportJson">Download JSON Backup</button>
+              </div>
+              <button id="adminDisableLockBtn" class="btn btn-danger-outline btn-sm" type="button" data-i18n="sec.disableLock">Disable App Lock</button>
+            </div>
+          </div>
+
+          <div class="divider" style="margin: 14px 0;"></div>
+          <div class="users-panel-head">
+            <strong data-i18n="admin.auditTitle">Recent Security &amp; Activity Log</strong>
+            <button id="adminClearAuditBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="admin.clearAuditBtn">Clear Log</button>
+          </div>
+          <div id="adminAuditList" class="audit-list"></div>
+        </div>
+
+        <!-- Admin Tab 3: RD Accounts Manager -->
+        <div id="adminPaneAccounts" class="admin-pane hidden">
+          <div class="admin-kpi-grid">
+            <div class="admin-kpi-box">
+              <span class="kpi-label" data-i18n="kpi.totalAccounts">Total Accounts</span>
+              <strong id="adminRdTotal" class="stat-num">0</strong>
+            </div>
+            <div class="admin-kpi-box">
+              <span class="kpi-label" data-i18n="status.overdue">Overdue</span>
+              <strong id="adminRdOverdue" class="stat-num text-danger">0</strong>
+            </div>
+            <div class="admin-kpi-box">
+              <span class="kpi-label" data-i18n="ctrl.lots">Upload Lots</span>
+              <strong id="adminRdLots" class="stat-num">0</strong>
+            </div>
+            <div class="admin-kpi-box">
+              <span class="kpi-label" data-i18n="admin.principalHeld">Principal Held</span>
+              <strong id="adminRdPrincipal" class="stat-num text-ok">₹0</strong>
+            </div>
+          </div>
+
+          <div class="toolbar" style="margin-top: 10px;">
+            <input type="search" id="adminRdSearch" class="input-search" data-i18n-placeholder="all.searchPlaceholder" placeholder="Search A/C name or no..." />
+            <div class="action-group">
+              <button id="adminAddRdBtn" class="btn btn-sm btn-primary" type="button" data-i18n="ctrl.addAccount">+ Add Account</button>
+              <button id="adminInspectLotsBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="admin.inspectLotsBtn">Inspect Lots</button>
+              <button id="adminExportCsvBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btn.exportCsv">Export CSV</button>
+              <button id="adminClearRdDataBtn" class="btn btn-sm btn-danger-outline" type="button" data-i18n="settings.resetAll">Reset All Data</button>
+            </div>
+          </div>
+
+          <div class="table-wrap preview-table-wrap">
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th data-i18n="th.accountNo">Account No</th>
+                  <th data-i18n="th.accountName">Account Name</th>
+                  <th class="num" data-i18n="th.denomination">Denomination</th>
+                  <th data-i18n="th.paidUpto">Paid Upto</th>
+                  <th data-i18n="th.nextDueDate">Next Due</th>
+                  <th data-i18n="th.status">Status</th>
+                  <th class="right" data-i18n="th.actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adminRdTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="adminModal" type="button" data-i18n="btn.close">Close</button>
+      </div>
     </div>
   </div>
 
@@ -1087,11 +1303,11 @@
     </div>
   </div>
 
-  <script src="/js/rd-engine.js?v=17"></script>
-  <script src="/js/pdf-parser.js?v=17"></script>
-  <script src="/js/api-client.js?v=17"></script>
-  <script src="/js/i18n.js?v=17"></script>
-  <script src="/js/app-lock.js?v=17"></script>
-  <script src="/js/app.js?v=17"></script>
+  <script src="/js/rd-engine.js?v=18"></script>
+  <script src="/js/pdf-parser.js?v=18"></script>
+  <script src="/js/api-client.js?v=18"></script>
+  <script src="/js/i18n.js?v=18"></script>
+  <script src="/js/app-lock.js?v=18"></script>
+  <script src="/js/app.js?v=18"></script>
 </body>
 </html>

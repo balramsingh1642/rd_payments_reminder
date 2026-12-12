@@ -271,20 +271,42 @@
     const lbl = $("appLockBtnLabel");
     const usersCount = $("usersCountBadge");
     const userBadge = $("currentUserBadge");
+    const adminBtn = $("openAdminBtn");
     if (!lbl || !AppLock) return;
     const enabled = AppLock.isEnabled();
+    const isAdmin = AppLock.isAuthenticated() && AppLock.isAdmin();
     lbl.textContent = enabled ? t("ctrl.lockNow") : t("ctrl.setLock");
     if (usersCount) usersCount.textContent = AppLock.getUsers().length;
+    if (adminBtn) adminBtn.classList.toggle("hidden", !isAdmin);
     if (userBadge) {
       const curUser = AppLock.getCurrentUser();
       if (enabled && !AppLock.locked && curUser) {
-        userBadge.textContent = t("ctrl.signedInUser", { user: curUser.displayName || curUser.userId });
+        const baseName = curUser.displayName || curUser.userId;
+        userBadge.textContent = t("ctrl.signedInUser", { user: curUser.role === "admin" ? `${baseName} · Admin` : baseName });
         userBadge.classList.remove("hidden");
       } else {
         userBadge.classList.add("hidden");
       }
     }
     updateSampleOptionsVisibility();
+  }
+
+  function requireAdmin() {
+    if (!requireAuthenticated()) return false;
+    if (!AppLock.isAdmin()) {
+      showToast(t("err.adminRequired"));
+      return false;
+    }
+    return true;
+  }
+
+  function requireDestructivePermission() {
+    if (!requireAuthenticated()) return false;
+    if (AppLock.isDestructiveRestrictedToAdmin() && !AppLock.isAdmin()) {
+      showToast(t("err.adminRequired"));
+      return false;
+    }
+    return true;
   }
 
   function updateMaskToggleUI() {
@@ -1110,12 +1132,14 @@
 
       const delBtn = e.target.closest("[data-delete-id]");
       if (delBtn) {
-        if (!requireAuthenticated()) return;
+        if (!requireDestructivePermission()) return;
         const id = Number(delBtn.dataset.deleteId);
         const acc = state.distributed.allAccounts.find((a) => a.id === id);
         if (acc && confirm(t("confirm.deleteAccount", { name: acc.account_name, no: formatAcctNo(acc.account_no) }))) {
           await Connector.deleteAccount(id);
+          await AppLock.logAudit("rd_account_deleted", acc.account_no, acc.account_name);
           await refreshData();
+          $("adminRdTableBody").dispatchEvent(new CustomEvent("rerender-admin"));
           showToast(t("toast.accDeleted"));
         }
         return;
@@ -1155,6 +1179,9 @@
         renderLotsList();
         if (state.inspectedLotId) await inspectLot(state.inspectedLotId);
       }
+      if (!$("adminModal").classList.contains("hidden")) {
+        $("adminRdTableBody").dispatchEvent(new CustomEvent("rerender-admin"));
+      }
       showToast(idVal ? t("toast.accUpdated") : t("toast.accAdded"));
     });
 
@@ -1171,6 +1198,9 @@
       await Connector.recordPayment(id, count, payDate, note, state.refDate);
       closeModal("payModal");
       await refreshData();
+      if (!$("adminModal").classList.contains("hidden")) {
+        $("adminRdTableBody").dispatchEvent(new CustomEvent("rerender-admin"));
+      }
       showToast(t("toast.payRecorded"));
     });
 
@@ -1230,6 +1260,7 @@
       if (!state.parsedImportRecords.length) return;
       const mode = document.querySelector('input[name="importMode"]:checked').value;
       const res = await Connector.importAccounts(state.parsedImportRecords, mode, state.refDate, state.parsedImportLabel);
+      await AppLock.logAudit("rd_import", state.parsedImportLabel, `${res.imported} imported (${mode})`);
       closeModal("importModal");
       await refreshData();
       showToast(t("toast.imported", { count: res.imported }));
@@ -1411,6 +1442,7 @@
         state.refDate
       );
       closeModal("paidUpdateModal");
+      await AppLock.logAudit("rd_paid_update", state.parsedPaidLabel, `${res.applied} applied`);
       await refreshData();
       showToast(
         t("toast.paidApplied", { applied: res.applied }) +
@@ -1536,10 +1568,12 @@
     }
 
     async function handleDeleteLot(lotId) {
+      if (!requireDestructivePermission()) return;
       const lot = state.lots.find((l) => l.id === lotId);
       const label = lot ? lot.label : `Lot #${lotId}`;
       if (!confirm(t("confirm.deleteLot", { label }))) return;
       const res = await Connector.deleteLot(lotId);
+      await AppLock.logAudit("lot_deleted", label, `Reverted ${res.reverted} record(s)`);
       await refreshData();
       renderLotsList();
       $("lotInspectorWrap").classList.add("hidden");
@@ -1593,9 +1627,11 @@
       }
       const revPayBtn = e.target.closest("[data-revert-pay]");
       if (revPayBtn) {
+        if (!requireDestructivePermission()) return;
         const payId = Number(revPayBtn.dataset.revertPay);
         if (!confirm(t("confirm.revertPay"))) return;
         await Connector.revertDeletePayment(payId);
+        await AppLock.logAudit("payment_reverted", String(payId), "Payment reverted from lot inspector");
         await refreshData();
         renderLotsList();
         if (state.inspectedLotId) await inspectLot(state.inspectedLotId);
@@ -1667,7 +1703,16 @@
       const users = AppLock.getUsers();
       const wrap = $("secUsersWrap");
       const listEl = $("secUsersList");
+      const isAdmin = AppLock.isAdmin();
+      const addNewBtn = $("secAddNewUserBtn");
+      const openAdminBtn = $("secOpenAdminBtn");
       if (!wrap || !listEl) return;
+      if (addNewBtn) addNewBtn.classList.toggle("hidden", AppLock.isEnabled() && !isAdmin);
+      if (openAdminBtn) openAdminBtn.classList.toggle("hidden", !isAdmin);
+      if (AppLock.isEnabled() && !isAdmin) {
+        wrap.classList.add("hidden");
+        return;
+      }
       wrap.classList.remove("hidden");
       if (!users.length) {
         listEl.innerHTML = `<p class="muted-text" style="margin:2px 0;">${esc(t("sec.usersEmpty"))}</p>`;
@@ -1684,6 +1729,8 @@
             <div class="user-row-meta">
               <strong class="mono-num">${esc(u.userId)}</strong>
               ${u.displayName && u.displayName !== u.userId ? `<span class="muted-text">(${esc(u.displayName)})</span>` : ""}
+              <span class="pill ${u.role === "admin" ? "pill-blue" : ""}">${esc(u.role === "admin" ? "Admin" : "User")}</span>
+              ${u.disabled ? `<span class="pill pill-danger">${esc(t("admin.statusSuspended"))}</span>` : ""}
               ${isCur ? `<span class="pill pill-ok">${esc(t("ctrl.signedInUser", { user: u.userId }))}</span>` : ""}
               ${fpCount > 0 ? `<span class="pill pill-indigo">${esc(t("sec.bioCountShort", { count: fpCount }))}</span>` : ""}
             </div>
@@ -1699,13 +1746,17 @@
     async function openSecurityModal(selectedUserId = null) {
       await AppLock.syncFromServer({ lockIfNewlyEnabled: false });
       const enabled = AppLock.isEnabled();
+      const isAdmin = !enabled || AppLock.isAdmin();
       const users = AppLock.getUsers();
       const bioCount = AppLock.getBiometricCount();
       const bioAnySynced = AppLock.hasAnySyncedBiometric();
       secBioStatus = await AppLock.getBiometricStatus();
 
-      const targetId = selectedUserId || AppLock.getCurrentUserId() || (users[0] && users[0].userId) || "admin";
+      const targetId = isAdmin
+        ? (selectedUserId || AppLock.getCurrentUserId() || (users[0] && users[0].userId) || "admin")
+        : AppLock.getCurrentUserId();
       $("secUserIdInput").value = targetId;
+      $("secUserIdInput").readOnly = enabled && !isAdmin;
       $("secValidationMsg").classList.add("hidden");
       $("secRecoveryKeyBox").classList.add("hidden");
 
@@ -1717,7 +1768,7 @@
         }
       }
 
-      $("secDisableLockBtn").classList.toggle("hidden", !enabled);
+      $("secDisableLockBtn").classList.toggle("hidden", !enabled || !isAdmin);
       renderSecurityUsersList(targetId);
       syncSecurityFormMode(targetId, true);
 
@@ -1728,7 +1779,9 @@
       const lockState = enabled ? `<span class="pill pill-ok">${esc(t("sec.enabled"))}</span>` : `<span class="pill">${esc(t("sec.off"))}</span>`;
       const userCountText = esc(t("sec.userCount", { count: users.length }));
 
-      $("securityStatusBox").innerHTML = `
+      $("securityStatusBox").innerHTML = !isAdmin
+        ? `<div>${esc(t("sec.selfProfileOnly"))}</div>`
+        : `
         <div>${t("sec.statusLine", { lockState, userCount: userCountText, bioState: bioStateText })}</div>
         <div class="muted-text" style="margin-top:4px;">${t("sec.statusIdle")}</div>
       `;
@@ -1819,6 +1872,9 @@
 
       try {
         if (!targetId) throw new Error(t("err.enterUserId"));
+        if (AppLock.isEnabled() && !AppLock.isAdmin() && targetId !== AppLock.getCurrentUserId()) {
+          throw new Error(t("err.adminRequired"));
+        }
         let result;
         if (existingUser) {
           if (!curPwd) {
@@ -1925,14 +1981,412 @@
       showToast(t("toast.bioRemoved"));
     });
 
-    $("secDisableLockBtn").addEventListener("click", async () => {
-      if (!confirm(t("confirm.disableLock"))) return;
+    async function handleDisableAppLock() {
+      if (!requireAdmin()) return false;
+      if (!confirm(t("confirm.disableLock"))) return false;
       await AppLock.disableLock();
       updateLockButtonUI();
       closeModal("securityModal");
+      closeModal("adminModal");
       showToast(t("toast.lockDisabled"));
       state.hasExistingData = state.rawAccounts.length > 0 || state.lots.length > 0;
       AppLock.showSignupGate({ allowDemo: !state.hasExistingData && !hasCompletedDemo() });
+      return true;
+    }
+
+    $("secDisableLockBtn").addEventListener("click", handleDisableAppLock);
+
+    // --- Admin Control Center ---
+    let adminActiveTab = "users";
+    let adminResetTargetUid = "";
+
+    function switchAdminTab(tabName) {
+      adminActiveTab = tabName;
+      document.querySelectorAll("[data-admin-tab]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.adminTab === tabName);
+      });
+      $("adminPaneUsers").classList.toggle("hidden", tabName !== "users");
+      $("adminPaneSecurity").classList.toggle("hidden", tabName !== "security");
+      $("adminPaneAccounts").classList.toggle("hidden", tabName !== "accounts");
+    }
+
+    function renderAdminUsers() {
+      const users = AppLock.getUsers();
+      const activeId = AppLock.getCurrentUserId();
+      const admins = users.filter((u) => u.role === "admin" && !u.disabled).length;
+      const suspended = users.filter((u) => u.disabled).length;
+      const bioTotal = users.reduce((s, u) => s + (u.webauthnCredentials ? u.webauthnCredentials.length : 0), 0);
+
+      $("adminKpiTotalUsers").textContent = users.length;
+      $("adminKpiAdmins").textContent = admins;
+      $("adminKpiSuspended").textContent = suspended;
+      $("adminKpiBio").textContent = bioTotal;
+      $("adminStorageNotice").textContent =
+        state.connectionMode === "api" ? t("admin.storageSqlite") : t("admin.storageLocal");
+
+      const tbody = $("adminUsersTableBody");
+      tbody.innerHTML = users
+        .map((u) => {
+          const isCur = u.userId === activeId;
+          const isAdm = u.role === "admin";
+          const fpCount = (u.webauthnCredentials || []).length;
+          const lastLogin = u.lastLoginAt ? formatLotTimestamp(new Date(u.lastLoginAt).toISOString()) : t("admin.never");
+          const rolePill = isAdm
+            ? `<span class="pill pill-blue">${esc(t("admin.roleAdmin"))}</span>`
+            : `<span class="pill">${esc(t("admin.roleUser"))}</span>`;
+          const statusPill = u.disabled
+            ? `<span class="pill pill-danger">${esc(t("admin.statusSuspended"))}</span>`
+            : `<span class="pill pill-ok">${esc(t("admin.statusActive"))}</span>`;
+          const bioText = fpCount > 0 ? esc(t("admin.bioCount", { count: fpCount })) : `<span class="muted-text">${esc(t("admin.bioNone"))}</span>`;
+
+          return `
+          <tr>
+            <td class="mono-num"><strong>${esc(u.userId)}</strong>${isCur ? ` <span class="pill pill-ok">You</span>` : ""}</td>
+            <td>${esc(u.displayName || u.userId)}</td>
+            <td>${rolePill}</td>
+            <td>${statusPill}</td>
+            <td>${bioText}</td>
+            <td class="mono-num muted-text">${esc(lastLogin)}</td>
+            <td class="right">
+              <div class="action-group">
+                <button class="btn btn-sm btn-ghost" data-admin-toggle-role="${esc(u.userId)}" type="button">${esc(isAdm ? t("admin.btnMakeUser") : t("admin.btnMakeAdmin"))}</button>
+                <button class="btn btn-sm btn-ghost" data-admin-toggle-suspend="${esc(u.userId)}" type="button">${esc(u.disabled ? t("admin.btnActivate") : t("admin.btnSuspend"))}</button>
+                <button class="btn btn-sm btn-secondary" data-admin-reset-pwd="${esc(u.userId)}" type="button">${esc(t("admin.btnResetPwd"))}</button>
+                ${fpCount > 0 ? `<button class="btn btn-sm btn-ghost" data-admin-clear-bio="${esc(u.userId)}" type="button">${esc(t("admin.btnClearBio"))}</button>` : ""}
+                ${users.length > 1 ? `<button class="btn btn-sm btn-danger-outline" data-admin-del-user="${esc(u.userId)}" type="button">${esc(t("btn.del"))}</button>` : ""}
+              </div>
+            </td>
+          </tr>`;
+        })
+        .join("");
+    }
+
+    async function renderAdminSecurity() {
+      const users = AppLock.getUsers();
+      const admins = AppLock.getAdmins();
+      const bioStatus = await AppLock.getBiometricStatus();
+      const bioCount = AppLock.getBiometricCount();
+      const restrictAdmin = AppLock.isDestructiveRestrictedToAdmin();
+
+      const checks = [
+        {
+          label: t("admin.healthLockLabel"),
+          ok: AppLock.isEnabled(),
+          detail: t("admin.healthLockOk", { count: users.length }),
+        },
+        {
+          label: t("admin.healthAdminLabel"),
+          ok: admins.length > 0,
+          detail: t("admin.healthAdminOk", { count: admins.length }),
+        },
+        {
+          label: t("admin.healthBioLabel"),
+          ok: bioStatus.supported && bioCount > 0,
+          detail: bioCount > 0
+            ? t("admin.healthBioOk", { count: bioCount })
+            : (bioStatus.supported ? t("admin.healthBioReady") : t("admin.healthBioWarn", { reason: bioStatus.reason || "HTTP" })),
+        },
+        {
+          label: t("admin.healthPolicyLabel"),
+          ok: restrictAdmin,
+          detail: restrictAdmin ? t("admin.healthPolicyOk") : t("admin.healthPolicyWarn"),
+        },
+      ];
+
+      $("adminHealthList").innerHTML = checks
+        .map(
+          (c) => `
+          <div class="health-item">
+            <div>
+              <strong>${esc(c.label)}</strong>
+              <div class="muted-text">${esc(c.detail)}</div>
+            </div>
+            <span class="pill ${c.ok ? "pill-ok" : "pill-warn"}">${esc(c.ok ? t("admin.healthOk") : t("admin.healthWarn"))}</span>
+          </div>`
+        )
+        .join("");
+
+      $("adminIdleTimeoutSelect").value = String(AppLock.getInactivityMinutes());
+      $("adminRestrictDestructiveCheck").checked = restrictAdmin;
+
+      const audit = AppLock.getAuditLog();
+      const auditEl = $("adminAuditList");
+      if (!audit.length) {
+        auditEl.innerHTML = `<p class="muted-text" style="margin: 4px 0;">${esc(t("admin.auditEmpty"))}</p>`;
+      } else {
+        auditEl.innerHTML = audit
+          .slice(0, 50)
+          .map(
+            (ev) => `
+            <div class="audit-row">
+              <div class="audit-meta">
+                <span class="pill pill-indigo">${esc(ev.action)}</span>
+                <strong class="mono-num">${esc(ev.actor)}</strong>
+                ${ev.target ? `<span class="mono-num">→ ${esc(ev.target)}</span>` : ""}
+                ${ev.detail ? `<span class="muted-text">(${esc(ev.detail)})</span>` : ""}
+              </div>
+              <span class="mono-num muted-text">${esc(formatLotTimestamp(new Date(ev.ts).toISOString()))}</span>
+            </div>`
+          )
+          .join("");
+      }
+    }
+
+    function renderAdminRdAccounts() {
+      const d = state.distributed;
+      if (!d) return;
+      $("adminRdTotal").textContent = d.summary.totalAccounts;
+      $("adminRdOverdue").textContent = d.summary.overdueCount;
+      $("adminRdLots").textContent = state.lots.length;
+      $("adminRdPrincipal").textContent = Engine.formatINR(d.summary.totalPrincipalHeld);
+
+      const q = ($("adminRdSearch").value || "").trim().toLowerCase();
+      const list = q
+        ? d.allAccounts.filter(
+            (a) =>
+              a.account_no.toLowerCase().includes(q) ||
+              a.account_name.toLowerCase().includes(q)
+          )
+        : d.allAccounts;
+
+      const tbody = $("adminRdTableBody");
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-row">${esc(t("admin.rdEmpty"))}</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = list
+        .map(
+          (a) => `
+          <tr>
+            <td class="mono-num">${esc(formatAcctNo(a.account_no))}</td>
+            <td><strong>${esc(a.account_name)}</strong></td>
+            <td class="num">${Engine.formatINR(a.denomination)}</td>
+            <td class="mono-num">${a.months_paid} / 60</td>
+            <td class="mono-num">${Engine.formatDisplayDate(a.next_due_date)}</td>
+            <td>${statusBadge(a)}</td>
+            <td class="right">
+              <div class="action-group">
+                ${a.months_paid < 60 ? `<button class="btn btn-sm btn-primary" data-pay-id="${a.id}" type="button">${esc(t("btn.pay"))}</button>` : ""}
+                <button class="btn btn-sm btn-ghost" data-edit-id="${a.id}" type="button">${esc(t("btn.edit"))}</button>
+                <button class="btn btn-sm btn-danger-outline" data-delete-id="${a.id}" type="button">${esc(t("btn.del"))}</button>
+              </div>
+            </td>
+          </tr>`
+        )
+        .join("");
+    }
+
+    async function openAdminModal(initialTab = "users") {
+      if (!requireAdmin()) return;
+      await AppLock.syncFromServer({ lockIfNewlyEnabled: false });
+      $("adminPwdResetBox").classList.add("hidden");
+      $("adminResetKeyResult").classList.add("hidden");
+      $("adminCreateUserErr").classList.add("hidden");
+      adminResetTargetUid = "";
+      switchAdminTab(initialTab);
+      renderAdminUsers();
+      await renderAdminSecurity();
+      renderAdminRdAccounts();
+      openModal("adminModal");
+    }
+
+    $("openAdminBtn").addEventListener("click", () => openAdminModal("users"));
+    $("secOpenAdminBtn").addEventListener("click", () => {
+      closeModal("securityModal");
+      openAdminModal("users");
+    });
+
+    document.querySelectorAll("[data-admin-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => switchAdminTab(btn.dataset.adminTab));
+    });
+
+    $("adminUsersTableBody").addEventListener("click", async (e) => {
+      if (!requireAdmin()) return;
+      const roleBtn = e.target.closest("[data-admin-toggle-role]");
+      if (roleBtn) {
+        const uid = roleBtn.dataset.adminToggleRole;
+        const user = AppLock.getUser(uid);
+        if (!user) return;
+        try {
+          await AppLock.adminUpdateUser(uid, { role: user.role === "admin" ? "user" : "admin" });
+          updateLockButtonUI();
+          renderAdminUsers();
+          await renderAdminSecurity();
+          showToast(t("admin.toastUserUpdated", { user: uid }));
+        } catch (err) {
+          showToast(err.message);
+        }
+        return;
+      }
+
+      const suspBtn = e.target.closest("[data-admin-toggle-suspend]");
+      if (suspBtn) {
+        const uid = suspBtn.dataset.adminToggleSuspend;
+        const user = AppLock.getUser(uid);
+        if (!user) return;
+        try {
+          await AppLock.adminUpdateUser(uid, { disabled: !user.disabled });
+          renderAdminUsers();
+          await renderAdminSecurity();
+          showToast(t("admin.toastUserUpdated", { user: uid }));
+        } catch (err) {
+          showToast(err.message);
+        }
+        return;
+      }
+
+      const resetBtn = e.target.closest("[data-admin-reset-pwd]");
+      if (resetBtn) {
+        adminResetTargetUid = resetBtn.dataset.adminResetPwd;
+        $("adminResetTargetLabel").textContent = t("admin.resetTitleFor", { user: adminResetTargetUid });
+        $("adminResetNewPwd").value = "";
+        $("adminResetKeyResult").classList.add("hidden");
+        $("adminPwdResetBox").classList.remove("hidden");
+        $("adminResetNewPwd").focus();
+        return;
+      }
+
+      const clearBioBtn = e.target.closest("[data-admin-clear-bio]");
+      if (clearBioBtn) {
+        const uid = clearBioBtn.dataset.adminClearBio;
+        if (!confirm(t("confirm.removeBio"))) return;
+        await AppLock.removeBiometric(uid);
+        renderAdminUsers();
+        await renderAdminSecurity();
+        showToast(t("toast.bioRemoved"));
+        return;
+      }
+
+      const delBtn = e.target.closest("[data-admin-del-user]");
+      if (delBtn) {
+        const uid = delBtn.dataset.adminDelUser;
+        if (!confirm(t("confirm.removeUser", { user: uid }))) return;
+        try {
+          await AppLock.removeUser(uid);
+          updateLockButtonUI();
+          renderAdminUsers();
+          await renderAdminSecurity();
+          showToast(t("toast.userRemoved", { user: uid }));
+        } catch (err) {
+          showToast(err.message);
+        }
+      }
+    });
+
+    $("adminResetCancelBtn").addEventListener("click", () => {
+      adminResetTargetUid = "";
+      $("adminPwdResetBox").classList.add("hidden");
+    });
+
+    $("adminResetConfirmBtn").addEventListener("click", async () => {
+      if (!requireAdmin() || !adminResetTargetUid) return;
+      const pwd = $("adminResetNewPwd").value;
+      try {
+        const res = await AppLock.adminResetUserPassword(adminResetTargetUid, pwd);
+        if (res && res.recoveryKey) {
+          $("adminResetKeyCode").textContent = res.recoveryKey;
+          $("adminResetKeyResult").classList.remove("hidden");
+        }
+        await renderAdminSecurity();
+        showToast(t("admin.toastPwdReset", { user: adminResetTargetUid }));
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    $("adminCopyResetKeyBtn").addEventListener("click", async () => {
+      const key = $("adminResetKeyCode").textContent;
+      if (key && navigator.clipboard) {
+        await navigator.clipboard.writeText(key);
+        showToast(t("toast.keyCopied"));
+      }
+    });
+
+    $("adminCreateUserForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!requireAdmin()) return;
+      const errEl = $("adminCreateUserErr");
+      errEl.classList.add("hidden");
+      const uid = $("adminNewUserId").value.trim().toLowerCase();
+      const displayName = $("adminNewDisplayName").value.trim();
+      const role = $("adminNewRole").value;
+      const p1 = $("adminNewPassword").value;
+      const p2 = $("adminNewConfirm").value;
+      try {
+        if (!uid) throw new Error(t("err.enterUserId"));
+        if (AppLock.getUser(uid)) throw new Error(t("err.userExists", { user: uid }));
+        if (p1.length < 4) throw new Error(t("err.pwdLen"));
+        if (p1 !== p2) throw new Error(t("err.pwdMismatch"));
+        const res = await AppLock.setPassword(p1, {
+          userId: uid,
+          displayName: displayName || uid,
+          role,
+          enableLock: true,
+          rotateRecoveryKey: true,
+        });
+        $("adminCreateUserForm").reset();
+        updateLockButtonUI();
+        renderAdminUsers();
+        await renderAdminSecurity();
+        if (res && res.recoveryKey) {
+          $("adminResetTargetLabel").textContent = uid;
+          $("adminResetKeyCode").textContent = res.recoveryKey;
+          $("adminResetKeyResult").classList.remove("hidden");
+          $("adminPwdResetBox").classList.remove("hidden");
+        }
+        showToast(t("admin.toastUserCreated", { user: uid }));
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    });
+
+    $("adminSavePolicyBtn").addEventListener("click", async () => {
+      if (!requireAdmin()) return;
+      const mins = Number($("adminIdleTimeoutSelect").value);
+      const restrict = $("adminRestrictDestructiveCheck").checked;
+      await AppLock.setSecurityPolicy({ inactivityMinutes: mins, restrictDestructiveToAdmin: restrict });
+      await renderAdminSecurity();
+      showToast(t("admin.toastPolicySaved"));
+    });
+
+    $("adminLockNowBtn").addEventListener("click", () => {
+      closeModal("adminModal");
+      AppLock.lock(t("lock.reasonManual"));
+    });
+
+    $("adminBackupJsonBtn").addEventListener("click", () => {
+      if (!requireAdmin()) return;
+      $("exportJsonBackupBtn").click();
+    });
+
+    $("adminDisableLockBtn").addEventListener("click", handleDisableAppLock);
+
+    $("adminClearAuditBtn").addEventListener("click", async () => {
+      if (!requireAdmin()) return;
+      if (!confirm(t("admin.confirmClearAudit"))) return;
+      await AppLock.clearAuditLog();
+      await renderAdminSecurity();
+      showToast(t("admin.toastAuditCleared"));
+    });
+
+    $("adminRdSearch").addEventListener("input", renderAdminRdAccounts);
+    $("adminRdTableBody").addEventListener("rerender-admin", renderAdminRdAccounts);
+    $("adminAddRdBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
+      openAccountModal();
+    });
+    $("adminInspectLotsBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
+      closeModal("adminModal");
+      openLotsModal(state.lots[0]?.id || null);
+    });
+    $("adminExportCsvBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
+      exportAccountsCsv(state.distributed.allAccounts, "rd_all_accounts.csv");
+    });
+    $("adminClearRdDataBtn").addEventListener("click", () => {
+      $("clearAllDataBtn").click();
     });
 
     // First-time Sign Up & Demo Mode controls
@@ -2155,7 +2609,7 @@
         return;
       }
       await Connector.clearAllLocalOrReplace();
-      await AppLock.disableLock();
+      await AppLock.disableLock({ emergency: true });
       clearDemoCompleted();
       state.hasExistingData = false;
       state.isDemoSession = false;
@@ -2218,10 +2672,16 @@
     });
 
     $("clearAllDataBtn").addEventListener("click", async () => {
+      if (!requireDestructivePermission()) return;
       if (!confirm(t("confirm.clearAll"))) return;
       await Connector.clearAllLocalOrReplace();
+      await AppLock.logAudit("rd_all_cleared", "all_accounts", "Cleared all RD data");
       closeModal("settingsModal");
       await refreshData();
+      if (!$("adminModal").classList.contains("hidden")) {
+        renderAdminRdAccounts();
+        await renderAdminSecurity();
+      }
       showToast(t("toast.allCleared"));
     });
   }
