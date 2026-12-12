@@ -1,0 +1,1601 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <meta name="theme-color" id="metaThemeColor" content="#0f766e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="RD Ledger" />
+  <title>RD Ledger — 60-Month Installment Tracker</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("rd_tracker_theme_v1");
+        document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light");
+        var l = localStorage.getItem("rd_tracker_lang_v1");
+        if (l === "hi" || l === "en") document.documentElement.setAttribute("lang", l);
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=23" />
+  <link rel="apple-touch-icon" href="/favicon.svg?v=23" />
+  <link rel="stylesheet" href="/css/styles.css?v=23" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <img src="/favicon.svg?v=19" alt="" class="brand-logo-img" />
+          </div>
+          <div>
+            <h1 class="brand-title" data-i18n="brand.title">RD &amp; FD Ledger</h1>
+            <p class="brand-subtitle" data-i18n="brand.subtitle">60-Month RD Installment &amp; Fixed Deposit Manager</p>
+          </div>
+        </div>
+        <span id="connectionBadge" class="conn-badge" data-i18n="conn.connecting" data-i18n-title="conn.title" title="Active storage architecture">Connecting...</span>
+        <span id="currentUserBadge" class="conn-badge user-pill hidden" data-i18n-title="ctrl.currentUserTitle" title="Signed-in User ID"></span>
+      </div>
+
+      <div class="topbar-actions">
+        <label id="dateControlWrap" class="date-control" data-i18n-title="ctrl.asOfTitle" title="Evaluate Pending / Overdue / Advance status as of this date">
+          <span class="control-label" data-i18n="ctrl.asOf">As of</span>
+          <input type="date" id="refDateInput" class="input-compact" />
+        </label>
+
+        <div class="lang-switch" role="group" aria-label="Language" data-i18n-title="ctrl.langTitle" title="Switch language between English and Hindi">
+          <button id="langEnBtn" class="lang-btn active" data-lang="en" type="button">EN</button>
+          <button id="langHiBtn" class="lang-btn" data-lang="hi" type="button">हिन्दी</button>
+        </div>
+
+        <button id="themeToggleBtn" class="btn btn-ghost" type="button" aria-pressed="false" data-i18n-title="ctrl.themeTitle" title="Switch between Day (Light) and Night (Dark) theme">
+          <span id="themeToggleIcon" aria-hidden="true">☀️</span>
+          <span id="themeToggleLabel" data-i18n="ctrl.themeDay">Day</span>
+        </button>
+
+        <button id="maskToggleBtn" class="mask-toggle" type="button" aria-pressed="true" data-i18n-title="ctrl.maskTitle" title="Mask all digits except last 3 digits">
+          <span class="mask-dot"></span>
+          <span id="maskToggleLabel" data-i18n="ctrl.maskOn">Mask A/C: ON (•••3)</span>
+        </button>
+
+        <button id="appLockBtn" class="btn btn-ghost" type="button" data-i18n-title="ctrl.appLockTitle" title="Configure or lock app screen">
+          🔒 <span id="appLockBtnLabel" data-i18n="ctrl.setLock">Set Lock</span>
+        </button>
+
+        <div id="rdTopActions" class="module-top-actions">
+          <button id="openLotsBtn" class="btn btn-ghost" type="button" data-i18n-title="ctrl.lotsTitle" title="View, update, or delete uploaded lots">
+            <span data-i18n="ctrl.lots">Lots</span> (<span id="lotsCountBadge">0</span>)
+          </button>
+
+          <button id="openImportBtn" class="btn btn-secondary" type="button" data-i18n="ctrl.importMaster">
+            Import Master PDF
+          </button>
+
+          <button id="openPaidUpdateBtn" class="btn btn-secondary" type="button" data-i18n="ctrl.paidUpdate" data-i18n-title="ctrl.paidUpdateTitle" title="Upload Paid Installments Lot PDF / CSV to mark installments paid">
+            Upload Paid Update
+          </button>
+
+          <button id="openAddModalBtn" class="btn btn-primary" type="button" data-i18n="ctrl.addAccount">
+            + Add Account
+          </button>
+        </div>
+
+        <div id="fdTopActions" class="module-top-actions hidden">
+          <button id="openFdImportBtn" class="btn btn-secondary" type="button" data-i18n="fd.importBtn">
+            Import FD CSV
+          </button>
+          <button id="openAddFdModalBtn" class="btn btn-primary" type="button" data-i18n="fd.addBtn">
+            + Add FD
+          </button>
+        </div>
+
+        <button id="openUsersBtn" class="btn btn-ghost" type="button" data-i18n-title="ctrl.usersTitle" title="Manage multiple login User IDs, passwords, and fingerprints">
+          👥 <span data-i18n="ctrl.users">Users</span> (<span id="usersCountBadge">0</span>)
+        </button>
+      </div>
+    </header>
+
+    <!-- Primary Module Switcher: RD Management vs FD Management -->
+    <div id="moduleSwitcher" class="module-switcher" role="tablist" aria-label="Account Modules">
+      <button id="modBtnRd" class="module-pill active" data-module="rd" role="tab" aria-selected="true" type="button">
+        <span aria-hidden="true">📘</span>
+        <span data-i18n="mod.rd">RD Management</span>
+        <span id="modBadgeRd" class="tab-count">0</span>
+      </button>
+      <button id="modBtnFd" class="module-pill" data-module="fd" role="tab" aria-selected="false" type="button">
+        <span aria-hidden="true">🏦</span>
+        <span data-i18n="mod.fd">FD Management</span>
+        <span id="modBadgeFd" class="tab-count">0</span>
+      </button>
+    </div>
+
+    <!-- Demo Preview Banner (First-Time Demo Only) -->
+    <section id="demoBanner" class="demo-banner hidden">
+      <div>
+        <strong data-i18n="demo.bannerTitle">Demo Preview Mode</strong>
+        <p class="muted-text" data-i18n="demo.bannerDesc">Sample accounts loaded for first-time preview. Create an account / sign in to upload PDFs or manage real RD accounts.</p>
+      </div>
+      <div class="action-group">
+        <button id="demoDownloadPdfBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="hero.samplePdfBtn">Download Sample PDF</button>
+        <button id="demoExitBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="demo.exitBtn">Finish Demo</button>
+        <button id="demoSignInBtn" class="btn btn-sm btn-primary" type="button" data-i18n="demo.signInBtn">Login / Create Account</button>
+      </div>
+    </section>
+
+    <!-- MODULE 1: RD MANAGEMENT -->
+    <section id="module-rd" class="module-section">
+    <!-- Primary RD Tab Navigation -->
+    <nav class="tab-bar" role="tablist" aria-label="Main sections">
+      <button class="tab-btn active" data-tab="dashboard" role="tab" aria-selected="true" data-i18n="tab.dashboard">
+        Dashboard
+      </button>
+      <button class="tab-btn" data-tab="pending" role="tab" aria-selected="false">
+        <span data-i18n="tab.pending">Pending A/C</span>
+        <span id="tabBadgePending" class="tab-count warn">0</span>
+      </button>
+      <button class="tab-btn" data-tab="received" role="tab" aria-selected="false">
+        <span data-i18n="tab.received">Received Details</span>
+        <span id="tabBadgeReceived" class="tab-count ok">0</span>
+      </button>
+      <button class="tab-btn" data-tab="all" role="tab" aria-selected="false">
+        <span data-i18n="tab.all">All Accounts</span>
+        <span id="tabBadgeAll" class="tab-count">0</span>
+      </button>
+    </nav>
+
+    <!-- Empty State Banner (when 0 accounts) -->
+    <section id="emptyOnboarding" class="empty-hero hidden">
+      <div class="empty-hero-content">
+        <h2 data-i18n="hero.title">Ready to track your 5-year (60-month) RD accounts</h2>
+        <p data-i18n="hero.desc">
+          Upload your RD schedule PDF containing Account No, Account Name,
+          Denomination, Month Paid Upto, and Next RD Installment Due Date,
+          or load sample accounts to explore the 01–15 and 16–30/31 cycle rules.
+        </p>
+        <div class="empty-hero-actions">
+          <button id="heroImportBtn" class="btn btn-primary" type="button" data-i18n="hero.uploadBtn">Upload RD PDF / CSV</button>
+          <button id="heroDemoBtn" class="btn btn-secondary" type="button" data-i18n="hero.demoBtn">Load Sample Accounts</button>
+          <button id="heroSamplePdfBtn" class="btn btn-ghost" type="button" data-i18n="hero.samplePdfBtn">Download Sample PDF</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1: DASHBOARD -->
+    <main id="tab-dashboard" class="tab-panel active">
+      <!-- KPI Row -->
+      <section class="kpi-grid">
+        <article class="kpi-card">
+          <div class="kpi-label" data-i18n="kpi.totalAccounts">Total Accounts</div>
+          <div id="kpiTotalAccounts" class="kpi-value">0</div>
+          <div id="kpiTotalSub" class="kpi-sub">0 active · 0 matured (60/60)</div>
+        </article>
+        <article class="kpi-card accent-warn">
+          <div class="kpi-label" data-i18n="kpi.pendingInstallments">Pending Installments</div>
+          <div id="kpiPendingCount" class="kpi-value">0</div>
+          <div id="kpiPendingSub" class="kpi-sub">₹0 due · 0 overdue</div>
+        </article>
+        <article class="kpi-card accent-ok">
+          <div class="kpi-label" data-i18n="kpi.receivedMonth">Received This Month</div>
+          <div id="kpiReceivedMonth" class="kpi-value">₹0</div>
+          <div id="kpiReceivedSub" class="kpi-sub">0 receipts · ₹0 all-time</div>
+        </article>
+        <article class="kpi-card accent-indigo">
+          <div class="kpi-label" data-i18n="kpi.clearedCount">On-Time &amp; Advance</div>
+          <div id="kpiClearedCount" class="kpi-value">0</div>
+          <div id="kpiClearedSub" class="kpi-sub">0 on-time · 0 advance</div>
+        </article>
+      </section>
+
+      <!-- Half-Month Cycle Distribution -->
+      <section class="cycle-grid">
+        <article class="panel cycle-card">
+          <div class="panel-header">
+            <div>
+              <h3><span data-i18n="cycle.c1Title">Cycle 01–15</span> <span class="pill pill-blue" data-i18n="cycle.c1Pill">Due by 15th</span></h3>
+              <p class="muted-text" data-i18n="cycle.c1Desc">Accounts opened between day 1 and day 15 of a month</p>
+            </div>
+            <button class="btn btn-sm btn-ghost" data-jump-pending="01-15" type="button" data-i18n="cycle.viewPending">View Pending →</button>
+          </div>
+          <div class="cycle-stats">
+            <div>
+              <span class="stat-label" data-i18n="cycle.activeAc">Active A/C</span>
+              <strong id="c1Total" class="stat-num">0</strong>
+            </div>
+            <div>
+              <span class="stat-label" data-i18n="cycle.pending">Pending</span>
+              <strong id="c1Pending" class="stat-num text-warn">0</strong>
+            </div>
+            <div>
+              <span class="stat-label" data-i18n="cycle.overdue">Overdue</span>
+              <strong id="c1Overdue" class="stat-num text-danger">0</strong>
+            </div>
+            <div>
+              <span class="stat-label" data-i18n="cycle.clearedAdv">Cleared / Adv</span>
+              <strong id="c1Cleared" class="stat-num text-ok">0</strong>
+            </div>
+          </div>
+          <div class="progress-wrap">
+            <div class="progress-meta">
+              <span data-i18n="cycle.clearance">Cycle Clearance</span>
+              <span id="c1Pct">0%</span>
+            </div>
+            <div class="progress-bar"><div id="c1Bar" class="progress-fill ok" style="width: 0%"></div></div>
+            <div id="c1AmtText" class="progress-foot">Pending amount: ₹0</div>
+          </div>
+        </article>
+
+        <article class="panel cycle-card">
+          <div class="panel-header">
+            <div>
+              <h3><span data-i18n="cycle.c2Title">Cycle 16–30/31</span> <span class="pill pill-purple" data-i18n="cycle.c2Pill">Due by Month-End</span></h3>
+              <p class="muted-text" data-i18n="cycle.c2Desc">Accounts opened between day 16 and last day of a month</p>
+            </div>
+            <button class="btn btn-sm btn-ghost" data-jump-pending="16-END" type="button" data-i18n="cycle.viewPending">View Pending →</button>
+          </div>
+          <div class="cycle-stats">
+            <div>
+              <span class="stat-label" data-i18n="cycle.activeAc">Active A/C</span>
+              <strong id="c2Total" class="stat-num">0</strong>
+            </div>
+            <div>
+              <span class="stat-label" data-i18n="cycle.pending">Pending</span>
+              <strong id="c2Pending" class="stat-num text-warn">0</strong>
+            </div>
+            <div>
+              <span class="stat-label" data-i18n="cycle.overdue">Overdue</span>
+              <strong id="c2Overdue" class="stat-num text-danger">0</strong>
+            </div>
+            <div>
+              <span class="stat-label" data-i18n="cycle.clearedAdv">Cleared / Adv</span>
+              <strong id="c2Cleared" class="stat-num text-ok">0</strong>
+            </div>
+          </div>
+          <div class="progress-wrap">
+            <div class="progress-meta">
+              <span data-i18n="cycle.clearance">Cycle Clearance</span>
+              <span id="c2Pct">0%</span>
+            </div>
+            <div class="progress-bar"><div id="c2Bar" class="progress-fill indigo" style="width: 0%"></div></div>
+            <div id="c2AmtText" class="progress-foot">Pending amount: ₹0</div>
+          </div>
+        </article>
+      </section>
+
+      <!-- Status Distribution Strip -->
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h3 data-i18n="status.title">Status Distribution</h3>
+            <p class="muted-text" data-i18n="status.desc">Click any bucket to inspect those accounts</p>
+          </div>
+          <div id="totalDepositedSummary" class="muted-text mono-num">Total Principal Held: ₹0</div>
+        </div>
+        <div class="status-buckets">
+          <button class="bucket-btn danger" data-jump-all="overdue" type="button">
+            <span class="bucket-title" data-i18n="status.overdue">Overdue</span>
+            <strong id="bOverdue">0</strong>
+          </button>
+          <button class="bucket-btn warn" data-jump-all="pending" type="button">
+            <span class="bucket-title" data-i18n="status.pendingMonth">Pending This Month</span>
+            <strong id="bPending">0</strong>
+          </button>
+          <button class="bucket-btn ok" data-jump-all="paid_on_time" type="button">
+            <span class="bucket-title" data-i18n="status.paidOnTime">Paid (On Time)</span>
+            <strong id="bPaid">0</strong>
+          </button>
+          <button class="bucket-btn indigo" data-jump-all="advance" type="button">
+            <span class="bucket-title" data-i18n="status.paidAdvance">Paid in Advance</span>
+            <strong id="bAdvance">0</strong>
+          </button>
+          <button class="bucket-btn teal" data-jump-all="matured" type="button">
+            <span class="bucket-title" data-i18n="status.matured">Matured (60/60)</span>
+            <strong id="bMatured">0</strong>
+          </button>
+        </div>
+      </section>
+
+      <!-- Latest Uploaded Lot Banner -->
+      <section id="latestLotPanel" class="panel latest-lot-panel hidden">
+        <div class="panel-header" style="margin-bottom: 0;">
+          <div>
+            <h3><span data-i18n="lot.latestTitle">Latest Uploaded Lot</span> <span id="latestLotTypePill" class="pill pill-indigo">Paid Update</span></h3>
+            <p id="latestLotMeta" class="muted-text"></p>
+          </div>
+          <div class="action-group">
+            <button id="latestLotInspectBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="lot.checkEdit">Check / Edit Data</button>
+            <button id="latestLotDeleteBtn" class="btn btn-sm btn-danger-outline" type="button" data-i18n="lot.deleteRevert">Delete &amp; Revert Lot</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Priority Pending Preview -->
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h3 data-i18n="dash.needsCollection">Needs Installment Collection</h3>
+            <p class="muted-text" data-i18n="dash.needsCollectionSub">Overdue and upcoming due accounts ordered by urgency</p>
+          </div>
+          <button class="btn btn-sm btn-secondary" data-jump-pending="all" type="button" data-i18n="dash.openPendingTab">Open Pending Tab →</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table mobile-cards">
+            <thead>
+              <tr>
+                <th data-i18n="th.accountNo">Account No</th>
+                <th data-i18n="th.accountName">Account Name</th>
+                <th data-i18n="th.cycle">Cycle</th>
+                <th class="num" data-i18n="th.denomination">Denomination</th>
+                <th data-i18n="th.monthPaid">Month Paid</th>
+                <th data-i18n="th.nextDueDate">Next Due Date</th>
+                <th data-i18n="th.status">Status</th>
+                <th class="right" data-i18n="th.quickAction">Quick Action</th>
+              </tr>
+            </thead>
+            <tbody id="dashPendingBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- TAB 2: PENDING ACCOUNTS -->
+    <main id="tab-pending" class="tab-panel">
+      <section class="panel">
+        <div class="toolbar">
+          <div class="filter-chips" id="pendingFilterChips">
+            <button class="chip active" data-filter="all" type="button" data-i18n="pending.all">All Pending</button>
+            <button class="chip" data-filter="overdue" type="button" data-i18n="pending.overdue">Overdue</button>
+            <button class="chip" data-filter="01-15" type="button" data-i18n="pending.c1">01–15 Cycle (Due 15th)</button>
+            <button class="chip" data-filter="16-END" type="button" data-i18n="pending.c2">16–End Cycle (Due Month-End)</button>
+          </div>
+          <div class="toolbar-right">
+            <input type="search" id="pendingSearch" class="input-search" data-i18n-placeholder="pending.searchPlaceholder" placeholder="Search pending A/C name or no..." />
+            <button id="pendingPaidUploadBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="ctrl.paidUpdate">Upload Paid Update</button>
+            <button id="exportPendingCsvBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btn.exportCsv">Export CSV</button>
+          </div>
+        </div>
+
+        <div id="bulkBar" class="bulk-bar hidden">
+          <span id="bulkSelectedText"><strong id="bulkSelectedCount">0</strong> account(s) selected</span>
+          <div class="bulk-actions">
+            <button id="bulkPayBtn" class="btn btn-sm btn-primary" type="button" data-i18n="pending.bulkPay">Mark Selected Paid (1 Installment)</button>
+            <button id="bulkClearBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="pending.clearSel">Clear Selection</button>
+          </div>
+        </div>
+
+        <label class="mobile-select-bar" for="pendingSelectAllMobile">
+          <input type="checkbox" id="pendingSelectAllMobile" />
+          <span data-i18n="pending.selectAllAria">Select all pending</span>
+        </label>
+
+        <div class="table-wrap">
+          <table class="data-table mobile-cards">
+            <thead>
+              <tr>
+                <th class="check-col"><input type="checkbox" id="pendingSelectAll" data-i18n-aria-label="pending.selectAllAria" aria-label="Select all pending" /></th>
+                <th data-i18n="th.accountNo">Account No</th>
+                <th data-i18n="th.accountName">Account Name</th>
+                <th data-i18n="th.cycle">Cycle</th>
+                <th class="num" data-i18n="th.denomination">Denomination</th>
+                <th data-i18n="th.paidUpto">Paid Upto</th>
+                <th data-i18n="th.nextDueDate">Next Due Date</th>
+                <th data-i18n="th.dueOverdue">Due / Overdue</th>
+                <th class="num" data-i18n="th.pendingAmt">Pending Amt</th>
+                <th class="right" data-i18n="th.action">Action</th>
+              </tr>
+            </thead>
+            <tbody id="pendingTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- TAB 3: RECEIVED AMOUNT DETAILS -->
+    <main id="tab-received" class="tab-panel">
+      <section class="kpi-grid compact">
+        <article class="kpi-card accent-ok">
+          <div class="kpi-label" data-i18n="rec.totalLedger">Total Received (Ledger)</div>
+          <div id="recTotalAll" class="kpi-value">₹0</div>
+          <div id="recTxnCount" class="kpi-sub">0 payment entries</div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-label" data-i18n="rec.thisMonth">Received This Month</div>
+          <div id="recThisMonth" class="kpi-value">₹0</div>
+          <div id="recThisMonthSub" class="kpi-sub">0 installments collected</div>
+        </article>
+        <article class="kpi-card accent-indigo">
+          <div class="kpi-label" data-i18n="rec.advancePayments">Advance Payments</div>
+          <div id="recAdvanceTotal" class="kpi-value">₹0</div>
+          <div id="recAdvanceCount" class="kpi-sub">0 accounts in advance</div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="toolbar">
+          <div class="filter-chips" id="receivedViewSwitch">
+            <button class="chip active" data-view="ledger" type="button" data-i18n="rec.viewLedger">Received Receipts Ledger</button>
+            <button class="chip" data-view="cleared" type="button" data-i18n="rec.viewCleared">Paid &amp; Advance A/C List</button>
+          </div>
+          <div class="toolbar-right">
+            <select id="receivedTimelinessFilter" class="input-compact">
+              <option value="all" data-i18n="rec.allTimeliness">All Timeliness</option>
+              <option value="on_time" data-i18n="rec.onTime">On Time</option>
+              <option value="advance" data-i18n="rec.advance">Advance</option>
+              <option value="late" data-i18n="rec.late">Late Catch-up</option>
+            </select>
+            <input type="search" id="receivedSearch" class="input-search" data-i18n-placeholder="rec.searchPlaceholder" placeholder="Search A/C name or no..." />
+            <button id="exportReceivedCsvBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btn.exportCsv">Export CSV</button>
+          </div>
+        </div>
+
+        <div id="receivedLedgerWrap" class="table-wrap">
+          <table class="data-table mobile-cards">
+            <thead>
+              <tr>
+                <th data-i18n="th.paymentDate">Payment Date</th>
+                <th data-i18n="th.accountNo">Account No</th>
+                <th data-i18n="th.accountName">Account Name</th>
+                <th data-i18n="th.cycle">Cycle</th>
+                <th class="num" data-i18n="th.denomination">Denomination</th>
+                <th data-i18n="th.installments">Installments</th>
+                <th class="num" data-i18n="th.amountReceived">Amount Received</th>
+                <th data-i18n="th.newNextDue">New Next Due</th>
+                <th data-i18n="th.timeliness">Timeliness</th>
+                <th data-i18n="th.referenceNote">Reference / Note</th>
+              </tr>
+            </thead>
+            <tbody id="receivedLedgerBody"></tbody>
+          </table>
+        </div>
+
+        <div id="receivedClearedWrap" class="table-wrap hidden">
+          <table class="data-table mobile-cards">
+            <thead>
+              <tr>
+                <th data-i18n="th.accountNo">Account No</th>
+                <th data-i18n="th.accountName">Account Name</th>
+                <th data-i18n="th.cycle">Cycle</th>
+                <th class="num" data-i18n="th.denomination">Denomination</th>
+                <th data-i18n="th.paidUpto">Paid Upto</th>
+                <th class="num" data-i18n="th.totalDeposited">Total Deposited</th>
+                <th data-i18n="th.nextRdDueFull">Next RD Due Date</th>
+                <th data-i18n="th.status">Status</th>
+              </tr>
+            </thead>
+            <tbody id="receivedClearedBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- TAB 4: ALL ACCOUNT DETAILS -->
+    <main id="tab-all" class="tab-panel">
+      <section class="panel">
+        <div class="toolbar">
+          <div class="filter-chips" id="allStatusChips">
+            <button class="chip active" data-status="all" type="button" data-i18n="all.all">All</button>
+            <button class="chip" data-status="overdue" type="button" data-i18n="all.overdue">Overdue</button>
+            <button class="chip" data-status="pending" type="button" data-i18n="all.pending">Pending</button>
+            <button class="chip" data-status="paid_on_time" type="button" data-i18n="all.paidOnTime">Paid On Time</button>
+            <button class="chip" data-status="advance" type="button" data-i18n="all.advance">Advance</button>
+            <button class="chip" data-status="matured" type="button" data-i18n="all.matured">Matured (60/60)</button>
+          </div>
+          <div class="toolbar-right">
+            <select id="allCycleFilter" class="input-compact">
+              <option value="all" data-i18n="all.bothCycles">Both Cycles</option>
+              <option value="01-15" data-i18n="all.c1">01–15 Cycle</option>
+              <option value="16-END" data-i18n="all.c2">16–End Cycle</option>
+            </select>
+            <input type="search" id="allSearch" class="input-search" data-i18n-placeholder="all.searchPlaceholder" placeholder="Search A/C name or no..." />
+            <button id="exportAllCsvBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btn.exportCsv">Export CSV</button>
+            <button id="openSettingsBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="all.settingsBackup">Settings / Backup</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table mobile-cards">
+            <thead>
+              <tr>
+                <th data-i18n="th.accountNo">Account No</th>
+                <th data-i18n="th.accountName">Account Name</th>
+                <th data-i18n="th.cycle">Cycle</th>
+                <th class="num" data-i18n="th.denomination">Denomination</th>
+                <th data-i18n="th.progress60">Progress (60 Mo)</th>
+                <th class="num" data-i18n="th.deposited">Deposited</th>
+                <th data-i18n="th.nextRdDue">Next RD Due</th>
+                <th class="num" data-i18n="th.estMaturity">Est. 5-Yr Maturity</th>
+                <th data-i18n="th.status">Status</th>
+                <th class="right" data-i18n="th.actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="allTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    </section>
+
+    <!-- MODULE 2: FD MANAGEMENT -->
+    <section id="module-fd" class="module-section hidden">
+      <section id="fdEmptyOnboarding" class="empty-hero hidden">
+        <div class="empty-hero-content">
+          <h2 data-i18n="fd.heroTitle">Track Your Fixed Deposits (FD / TD) &amp; Maturity Reminders</h2>
+          <p data-i18n="fd.heroDesc">
+            Add Fixed Deposits with principal, interest rate, compounding frequency, start date, and nominee. Get 30-day maturity reminders, interest projections, and one-click renewals.
+          </p>
+          <div class="empty-hero-actions">
+            <button id="fdHeroAddBtn" class="btn btn-primary" type="button" data-i18n="fd.addBtn">+ Add FD</button>
+            <button id="fdHeroImportBtn" class="btn btn-secondary" type="button" data-i18n="fd.importBtn">Import FD CSV</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="kpi-grid">
+        <article class="kpi-card">
+          <div class="kpi-label" data-i18n="fd.kpiTotal">Total FD Accounts</div>
+          <div id="fdKpiTotal" class="kpi-value">0</div>
+          <div id="fdKpiTotalSub" class="kpi-sub">0 active · 0 closed</div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-label" data-i18n="fd.kpiPrincipal">Principal Invested</div>
+          <div id="fdKpiPrincipal" class="kpi-value">₹0</div>
+          <div id="fdKpiPrincipalSub" class="kpi-sub">Avg rate: 0% p.a.</div>
+        </article>
+        <article class="kpi-card accent-ok">
+          <div class="kpi-label" data-i18n="fd.kpiMaturity">Projected Maturity Value</div>
+          <div id="fdKpiMaturity" class="kpi-value">₹0</div>
+          <div id="fdKpiInterestSub" class="kpi-sub">Est. interest: ₹0</div>
+        </article>
+        <article class="kpi-card accent-warn">
+          <div class="kpi-label" data-i18n="fd.kpiMaturing">Maturing ≤ 30d / Due</div>
+          <div id="fdKpiMaturingCount" class="kpi-value">0</div>
+          <div id="fdKpiMaturingSub" class="kpi-sub">₹0 value due soon</div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="toolbar">
+          <div class="filter-chips" id="fdFilterChips">
+            <button class="chip active" data-fd-filter="all" type="button" data-i18n="fd.filterAll">All FDs</button>
+            <button class="chip" data-fd-filter="maturing_soon" type="button" data-i18n="fd.filterSoon">Maturing ≤ 30d</button>
+            <button class="chip" data-fd-filter="matured_due" type="button" data-i18n="fd.filterDue">Matured (Action)</button>
+            <button class="chip" data-fd-filter="active" type="button" data-i18n="fd.filterActive">Active</button>
+            <button class="chip" data-fd-filter="closed_pool" type="button" data-i18n="fd.filterClosed">Closed / Renewed</button>
+          </div>
+          <div class="toolbar-right">
+            <input type="search" id="fdSearch" class="input-search" data-i18n-placeholder="fd.searchPlaceholder" placeholder="Search FD no, holder, bank..." />
+            <button id="exportFdCsvBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btn.exportCsv">Export CSV</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table mobile-cards">
+            <thead>
+              <tr>
+                <th data-i18n="fd.thNo">FD No</th>
+                <th data-i18n="fd.thHolder">Holder Name</th>
+                <th data-i18n="fd.thBank">Bank / Branch</th>
+                <th class="num" data-i18n="fd.thPrincipal">Principal</th>
+                <th data-i18n="fd.thRateTenure">Rate &amp; Tenure</th>
+                <th data-i18n="fd.thMaturityDate">Maturity Date</th>
+                <th class="num" data-i18n="fd.thMaturityAmt">Maturity Value</th>
+                <th data-i18n="th.status">Status</th>
+                <th class="right" data-i18n="th.actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="fdTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- ================================================================
+         ADMIN ONLY WORKSPACE (Users, Roles, Security Policies & Audit)
+         Shown exclusively when an Administrator is signed in.
+         ================================================================ -->
+    <section id="module-admin" class="module-section hidden" aria-label="Admin Control Center">
+      <div class="panel admin-workspace">
+        <div class="panel-header">
+          <div>
+            <h2 id="adminWorkspaceTitle" data-i18n="admin.title">Admin Control Center</h2>
+            <p class="muted-text" data-i18n="admin.subtitle">Manage created login accounts, categories, security policies, and live login/signup logs.</p>
+          </div>
+          <div class="admin-tabs" role="tablist">
+            <button id="adminTabBtnUsers" class="chip active" data-admin-tab="users" type="button" data-i18n="admin.tabUsers">Users &amp; Roles</button>
+            <button id="adminTabBtnSecurity" class="chip" data-admin-tab="security" type="button">
+              <span data-i18n="admin.tabSecurity">Login Logs &amp; Security</span>
+              <span id="adminSecLogCount" class="tab-count">0</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Admin Tab 1: Users & Roles -->
+        <div id="adminPaneUsers" class="admin-pane">
+          <div class="admin-kpi-grid">
+            <div class="admin-kpi-box">
+              <span class="kpi-label" data-i18n="admin.kpiUsers">Total Users</span>
+              <strong id="adminKpiTotalUsers" class="stat-num">0</strong>
+            </div>
+            <div class="admin-kpi-box">
+              <span class="kpi-label" data-i18n="admin.kpiAdmins">Active Admins</span>
+              <strong id="adminKpiAdmins" class="stat-num text-ok">0</strong>
+            </div>
+            <div class="admin-kpi-box">
+              <span class="kpi-label" data-i18n="admin.kpiSuspended">Suspended</span>
+              <strong id="adminKpiSuspended" class="stat-num text-danger">0</strong>
+            </div>
+            <div class="admin-kpi-box">
+              <span class="kpi-label" data-i18n="admin.kpiBio">Fingerprints</span>
+              <strong id="adminKpiBio" class="stat-num">0</strong>
+            </div>
+          </div>
+
+          <div id="adminStorageNotice" class="status-info-box"></div>
+
+          <div id="adminPwdResetBox" class="admin-reset-box hidden">
+            <div>
+              <strong id="adminResetTargetLabel">Reset Password</strong>
+              <p class="muted-text" data-i18n="admin.resetPwdHint">Set a new temporary password for this user and copy the generated recovery key.</p>
+            </div>
+            <div class="admin-reset-controls">
+              <input type="password" id="adminResetNewPwd" class="input-compact" minlength="4" data-i18n-placeholder="sec.pwdPlaceholder" placeholder="New password (min 4 chars)" />
+              <button id="adminResetConfirmBtn" class="btn btn-sm btn-primary" type="button" data-i18n="admin.resetConfirmBtn">Set Password</button>
+              <button id="adminResetCancelBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btn.cancel">Cancel</button>
+            </div>
+            <div id="adminResetKeyResult" class="recovery-key-box hidden">
+              <div>
+                <strong data-i18n="sec.saveBackupKey">Backup Recovery Key:</strong>
+                <code id="adminResetKeyCode" class="mono-num"></code>
+              </div>
+              <button id="adminCopyResetKeyBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="sec.copyKey">Copy Key</button>
+            </div>
+          </div>
+
+          <div class="toolbar" style="margin: 10px 0 8px;">
+            <div class="filter-chips" id="adminUserCategoryFilter">
+              <button class="chip active" data-admin-cat="all" type="button" data-i18n="admin.catAll">All Accounts</button>
+              <button class="chip" data-admin-cat="admin" type="button" data-i18n="admin.catAdmins">Admins</button>
+              <button class="chip" data-admin-cat="user" type="button" data-i18n="admin.catUsers">Standard Users</button>
+              <button class="chip" data-admin-cat="blocked" type="button" data-i18n="admin.catBlocked">Blocked</button>
+            </div>
+            <input type="search" id="adminUserSearch" class="input-search" data-i18n-placeholder="admin.userSearchPlaceholder" placeholder="Search user ID or name..." />
+          </div>
+
+          <div class="table-wrap preview-table-wrap">
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th data-i18n="admin.thUser">User ID</th>
+                  <th data-i18n="admin.thName">Display Name</th>
+                  <th data-i18n="admin.thRole">Category</th>
+                  <th data-i18n="admin.thStatus">Status</th>
+                  <th data-i18n="admin.thActivity">Logins / Device</th>
+                  <th data-i18n="admin.thLastLogin">Last Login</th>
+                  <th class="right" data-i18n="th.actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adminUsersTableBody"></tbody>
+            </table>
+          </div>
+
+          <div class="divider" style="margin: 14px 0;"></div>
+          <h3 style="margin: 0 0 8px; font-size: 14px;" data-i18n="admin.createUserTitle">Create New Login Account</h3>
+          <form id="adminCreateUserForm" class="form-grid">
+            <label class="form-field">
+              <span data-i18n="sec.userIdLabel">User ID *</span>
+              <input type="text" id="adminNewUserId" required minlength="2" maxlength="32" pattern="[A-Za-z0-9._-]{2,32}" data-i18n-placeholder="sec.userIdPlaceholder" placeholder="e.g. rahul" autocomplete="off" autocapitalize="none" spellcheck="false" />
+            </label>
+            <label class="form-field">
+              <span data-i18n="sec.displayNameLabel">Display Name</span>
+              <input type="text" id="adminNewDisplayName" maxlength="40" data-i18n-placeholder="sec.displayNamePlaceholder" placeholder="e.g. Rahul Sharma" />
+            </label>
+            <label class="form-field">
+              <span data-i18n="auth.categoryLabel">Login Category (User / Admin) *</span>
+              <select id="adminNewRole">
+                <option value="user" data-i18n="admin.roleUser">Standard User</option>
+                <option value="admin" data-i18n="admin.roleAdmin">Administrator</option>
+              </select>
+            </label>
+            <label class="form-field">
+              <span data-i18n="sec.appPwd">Password (min 4 chars) *</span>
+              <input type="password" id="adminNewPassword" required minlength="4" data-i18n-placeholder="sec.pwdPlaceholder" placeholder="Enter password" autocomplete="new-password" />
+            </label>
+            <label class="form-field">
+              <span data-i18n="sec.confirmPwd">Confirm Password *</span>
+              <input type="password" id="adminNewConfirm" required minlength="4" data-i18n-placeholder="sec.confirmPwdPlaceholder" placeholder="Confirm password" autocomplete="new-password" />
+            </label>
+            <div class="form-field" style="justify-content: flex-end;">
+              <button class="btn btn-primary" type="submit" data-i18n="admin.createUserBtn">+ Create User</button>
+            </div>
+            <div id="adminCreateUserErr" class="full validation-msg hidden"></div>
+          </form>
+        </div>
+
+        <!-- Admin Tab 2: Security & Audit -->
+        <div id="adminPaneSecurity" class="admin-pane hidden">
+          <h3 style="margin: 0 0 8px; font-size: 14px;" data-i18n="admin.healthTitle">Security Checklist</h3>
+          <div id="adminHealthList" class="health-list"></div>
+
+          <div class="divider" style="margin: 14px 0;"></div>
+          <h3 style="margin: 0 0 8px; font-size: 14px;" data-i18n="admin.policyTitle">Access &amp; Lock Policies</h3>
+          <div class="form-grid">
+            <label class="form-field">
+              <span data-i18n="admin.idleLabel">Auto-Lock Inactivity Timeout</span>
+              <select id="adminIdleTimeoutSelect">
+                <option value="1" data-i18n="admin.idle1">1 minute</option>
+                <option value="3" data-i18n="admin.idle3">3 minutes (Recommended)</option>
+                <option value="5" data-i18n="admin.idle5">5 minutes</option>
+                <option value="10" data-i18n="admin.idle10">10 minutes</option>
+                <option value="15" data-i18n="admin.idle15">15 minutes</option>
+                <option value="0" data-i18n="admin.idle0">Manual Lock Only</option>
+              </select>
+            </label>
+            <label class="form-field">
+              <span data-i18n="admin.maxFailLabel">Auto-Block After Failed Logins</span>
+              <select id="adminMaxFailedSelect">
+                <option value="3" data-i18n="admin.maxFail3">3 failed attempts</option>
+                <option value="5" data-i18n="admin.maxFail5">5 failed attempts (Recommended)</option>
+                <option value="10" data-i18n="admin.maxFail10">10 failed attempts</option>
+                <option value="0" data-i18n="admin.maxFail0">Off (Manual block only)</option>
+              </select>
+            </label>
+            <div class="form-field full">
+              <label class="radio-inline">
+                <input type="checkbox" id="adminAllowSelfSignupCheck" checked />
+                <span data-i18n="admin.allowSignupCheck">Allow new Standard User sign-ups from Login screen</span>
+              </label>
+            </div>
+            <div class="full backup-row">
+              <div class="action-group">
+                <button id="adminSavePolicyBtn" class="btn btn-primary btn-sm" type="button" data-i18n="admin.savePolicyBtn">Save Security Policy</button>
+                <button id="adminLockNowBtn" class="btn btn-secondary btn-sm" type="button" data-i18n="admin.lockNowBtn">🔒 Lock Screen Now</button>
+                <button id="adminBackupJsonBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="settings.exportJson">Download JSON Backup</button>
+              </div>
+              <button id="adminDisableLockBtn" class="btn btn-danger-outline btn-sm" type="button" data-i18n="sec.disableLock">Disable App Lock</button>
+            </div>
+          </div>
+
+          <div class="divider" style="margin: 14px 0;"></div>
+          <div class="users-panel-head">
+            <strong data-i18n="admin.auditTitle">Login, Signup &amp; Security Control Logs</strong>
+            <div class="action-group">
+              <button id="adminExportAuditBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="admin.exportAuditBtn">Export Log CSV</button>
+              <button id="adminClearAuditBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="admin.clearAuditBtn">Clear Log</button>
+            </div>
+          </div>
+          <div class="toolbar" style="margin: 8px 0;">
+            <div class="filter-chips" id="adminAuditFilterChips">
+              <button class="chip active" data-audit-filter="all" type="button" data-i18n="admin.auditAll">All Logs</button>
+              <button class="chip" data-audit-filter="auth" type="button" data-i18n="admin.auditAuth">Logins &amp; New IDs</button>
+              <button class="chip" data-audit-filter="alerts" type="button" data-i18n="admin.auditAlerts">Failed &amp; Blocked</button>
+              <button class="chip" data-audit-filter="admin" type="button" data-i18n="admin.auditAdmin">Admin Actions</button>
+            </div>
+            <input type="search" id="adminAuditSearch" class="input-search" data-i18n-placeholder="admin.auditSearchPlaceholder" placeholder="Filter by User ID or device..." />
+          </div>
+          <div id="adminAuditList" class="audit-list"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- MODAL: Import PDF / CSV / Paste -->
+  <div id="importModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="importModalTitle" data-i18n="import.title">Import RD Accounts (PDF / CSV / Text)</h2>
+          <p class="muted-text" data-i18n="import.subtitle">Columns: Account No, Account Name, Denomination, Month Paid Upto, Next RD Installment Due Date</p>
+        </div>
+        <button class="icon-close" data-close-modal="importModal" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="import-dropzone" id="dropzone">
+          <input type="file" id="fileImportInput" accept=".pdf,.csv,.txt" hidden />
+          <p><strong data-i18n="import.dropText">Drop a PDF or CSV file here</strong> <span data-i18n="import.or">or</span> <button id="browseFileBtn" class="link-btn" type="button" data-i18n="import.browse">browse file</button></p>
+          <p class="muted-text" data-i18n="import.dropHint">Supports tabular RD PDFs, CSV exports, or copy-pasted table rows below.</p>
+          <div class="dropzone-actions" id="importDemoActions">
+            <button id="downloadSamplePdfBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="hero.samplePdfBtn">Download Sample PDF</button>
+            <button id="loadDemoDataBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="import.loadDemo">Load Demo Dataset</button>
+          </div>
+        </div>
+
+        <label class="field-label" for="pasteImportText" data-i18n="import.pasteLabel">Or paste table rows directly:</label>
+        <textarea id="pasteImportText" class="textarea-code" rows="4" placeholder="020045123456, Ramesh Kumar, 1000, 18, 15-12-2026&#10;020045129821, Priya Verma, 2500, 24, 31-12-2026"></textarea>
+        <div class="inline-actions">
+          <button id="parsePastedBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="import.parseBtn">Parse Pasted Text</button>
+          <span id="importParseStatus" class="muted-text"></span>
+        </div>
+
+        <div id="importDiagnosticWrap" class="diagnostic-box hidden">
+          <div class="diagnostic-head">
+            <strong data-i18n="import.rawDiag">Extracted Raw Text Preview (Diagnostics)</strong>
+            <button id="copyRawToPasteBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="import.copyRaw">Copy to Paste Box</button>
+          </div>
+          <pre id="importRawPreview" class="diagnostic-pre"></pre>
+        </div>
+
+        <div id="importPreviewWrap" class="hidden">
+          <div class="preview-header">
+            <strong id="importPreviewCount">0 rows ready</strong>
+            <label class="radio-inline">
+              <input type="radio" name="importMode" value="merge" checked /> <span data-i18n="import.mergeMode">Merge / Update existing</span>
+            </label>
+            <label class="radio-inline">
+              <input type="radio" name="importMode" value="replace" /> <span data-i18n="import.replaceMode">Replace all data</span>
+            </label>
+          </div>
+          <div class="table-wrap preview-table-wrap">
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th data-i18n="th.accountNo">Account No</th>
+                  <th data-i18n="th.accountName">Account Name</th>
+                  <th data-i18n="th.cycle">Cycle</th>
+                  <th class="num" data-i18n="th.denomination">Denomination</th>
+                  <th data-i18n="th.monthPaid">Month Paid</th>
+                  <th data-i18n="th.nextDueDate">Next Due Date</th>
+                </tr>
+              </thead>
+              <tbody id="importPreviewBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="importModal" type="button" data-i18n="btn.cancel">Cancel</button>
+        <button id="confirmImportBtn" class="btn btn-primary" type="button" disabled data-i18n="import.confirmBtn">Import Accounts</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Add / Edit Account -->
+  <div id="accountModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="accountModalTitle" data-i18n="accModal.addTitle">Add RD Account</h2>
+        <button class="icon-close" data-close-modal="accountModal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="accountForm" class="modal-body form-grid">
+        <input type="hidden" id="accFormId" />
+        <label class="form-field">
+          <span data-i18n="accModal.no">Account No *</span>
+          <input type="text" id="accFormNo" required placeholder="e.g. 020045123456" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="accModal.name">Account Name *</span>
+          <input type="text" id="accFormName" required placeholder="e.g. Ramesh Kumar" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="accModal.denom">Denomination (₹ / Month) *</span>
+          <input type="number" id="accFormDenom" required min="10" step="10" placeholder="1000" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="accModal.months">Month Paid Upto (0–60) *</span>
+          <input type="number" id="accFormMonths" required min="0" max="60" value="0" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="accModal.dueDate">Next RD Installment Due Date *</span>
+          <input type="date" id="accFormDueDate" required />
+        </label>
+        <label class="form-field">
+          <span data-i18n="accModal.cycle">Payment Cycle Rule</span>
+          <select id="accFormCycle">
+            <option value="auto" data-i18n="accModal.cycleAuto">Auto-detect from Due / Opening Date</option>
+            <option value="01-15" data-i18n="accModal.cycle1">01–15 Opening (Due by 15th)</option>
+            <option value="16-END" data-i18n="accModal.cycle2">16–30/31 Opening (Due by Month-End)</option>
+          </select>
+        </label>
+        <label class="form-field full">
+          <span data-i18n="accModal.notes">Notes (Optional)</span>
+          <input type="text" id="accFormNotes" data-i18n-placeholder="accModal.notesPlaceholder" placeholder="Branch / agent remark" />
+        </label>
+        <div class="modal-footer full">
+          <button class="btn btn-ghost" data-close-modal="accountModal" type="button" data-i18n="btn.cancel">Cancel</button>
+          <button class="btn btn-primary" type="submit" data-i18n="accModal.save">Save Account</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Record Payment -->
+  <div id="payModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="payModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="payModalTitle" data-i18n="payModal.title">Record Installment Payment</h2>
+          <p id="payModalSub" class="muted-text"></p>
+        </div>
+        <button class="icon-close" data-close-modal="payModal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="payForm" class="modal-body form-grid">
+        <input type="hidden" id="payAccId" />
+        <label class="form-field">
+          <span data-i18n="payModal.count">Installments to Pay</span>
+          <input type="number" id="payCount" min="1" max="60" value="1" required />
+        </label>
+        <label class="form-field">
+          <span data-i18n="payModal.date">Payment Date</span>
+          <input type="date" id="payDate" required />
+        </label>
+        <div class="pay-summary-box full" id="paySummaryBox"></div>
+        <label class="form-field full">
+          <span data-i18n="payModal.note">Receipt Note (Optional)</span>
+          <input type="text" id="payNote" data-i18n-placeholder="payModal.notePlaceholder" placeholder="Cash / UPI / Receipt ref" />
+        </label>
+        <div class="modal-footer full">
+          <button class="btn btn-ghost" data-close-modal="payModal" type="button" data-i18n="btn.cancel">Cancel</button>
+          <button class="btn btn-primary" type="submit" data-i18n="payModal.confirm">Confirm Payment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Settings & Backup -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="settingsModalTitle" data-i18n="settings.title">Settings &amp; Data Backup</h2>
+        <button class="icon-close" data-close-modal="settingsModal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body form-grid">
+        <label class="form-field full">
+          <span data-i18n="settings.rateLabel">5-Year RD Annual Interest Rate (% p.a., compounded quarterly)</span>
+          <input type="number" id="settingInterestRate" min="0" max="20" step="0.1" value="6.7" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="settings.themeLabel">Appearance Theme</span>
+          <select id="settingThemeSelect">
+            <option value="light" data-i18n="settings.themeLight">Day (Light Mode)</option>
+            <option value="dark" data-i18n="settings.themeDark">Night (Dark Mode)</option>
+          </select>
+        </label>
+        <label class="form-field">
+          <span data-i18n="settings.langLabel">Display Language</span>
+          <select id="settingLangSelect">
+            <option value="en" data-i18n="settings.langEn">English</option>
+            <option value="hi" data-i18n="settings.langHi">हिन्दी (Hindi)</option>
+          </select>
+        </label>
+        <div class="full divider"></div>
+        <div class="full backup-row">
+          <button id="openSecurityFromSettingsBtn" class="btn btn-secondary" type="button" data-i18n="settings.appLockBtn">🔒 App Lock &amp; Fingerprint</button>
+          <button id="exportJsonBackupBtn" class="btn btn-secondary" type="button" data-i18n="settings.exportJson">Download JSON Backup</button>
+          <button id="clearAllDataBtn" class="btn btn-danger-outline" type="button" data-i18n="settings.resetAll">Reset All Data</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="settingsModal" type="button" data-i18n="btn.close">Close</button>
+        <button id="saveSettingsBtn" class="btn btn-primary" type="button" data-i18n="settings.save">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Upload Paid Installments Update (Lot Receipt PDF / CSV / Text) -->
+  <div id="paidUpdateModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="paidUpdateModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="paidUpdateModalTitle" data-i18n="paidModal.title">Upload Paid Installments Update (PDF / CSV / Text)</h2>
+          <p class="muted-text" data-i18n="paidModal.subtitle">Updates accounts from DOP Payment Receipt PDFs (RD Account No, Account Name, Denomination, No of Installments, ASLAAS, Status, Date)</p>
+        </div>
+        <button class="icon-close" data-close-modal="paidUpdateModal" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="import-dropzone" id="paidDropzone">
+          <input type="file" id="paidFileInput" accept=".pdf,.csv,.txt" hidden />
+          <p><strong data-i18n="paidModal.dropText">Drop a Paid Installments PDF or CSV here</strong> <span data-i18n="import.or">or</span> <button id="paidBrowseBtn" class="link-btn" type="button" data-i18n="import.browse">browse file</button></p>
+          <p class="muted-text" data-i18n="paidModal.dropHint">Automatically reconstructs wrapped account numbers (e.g., 0200296130 + 09) and skips duplicates or non-Success rows.</p>
+        </div>
+
+        <label class="field-label" for="paidPasteText" data-i18n="paidModal.pasteLabel">Or paste paid lot rows directly:</label>
+        <textarea id="paidPasteText" class="textarea-code" rows="4" placeholder="RD Account Number, Account Name, RD Denomination, RD Total Deposit Amount, No of Installments, Rebate, Default fee, ASLAAS Number, Status, Last Created Date&#10;020029613009, SHIVA KANT, 2000.00 Cr., 2000.00 Cr., 1, 0.00, 0.00, ITQ007187, Success, 11-Dec-2026"></textarea>
+        <div class="inline-actions">
+          <button id="paidParseTextBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="paidModal.parseBtn">Parse Pasted Rows</button>
+          <span id="paidParseStatus" class="muted-text"></span>
+        </div>
+
+        <div id="paidDiagnosticWrap" class="diagnostic-box hidden">
+          <div class="diagnostic-head">
+            <strong data-i18n="import.rawDiag">Extracted Raw Text Preview (Diagnostics)</strong>
+          </div>
+          <pre id="paidRawPreview" class="diagnostic-pre"></pre>
+        </div>
+
+        <div id="paidPreviewWrap" class="hidden">
+          <div class="preview-header">
+            <strong id="paidPreviewCount">0 payment updates detected</strong>
+            <label class="radio-inline">
+              <input type="checkbox" id="paidSkipDuplicates" checked /> <span data-i18n="paidModal.skipDup">Skip duplicate receipts</span>
+            </label>
+            <label class="radio-inline">
+              <input type="checkbox" id="paidCreateMissing" /> <span data-i18n="paidModal.createMissing">Create missing A/C if not in Master list</span>
+            </label>
+          </div>
+          <div class="toolbar" style="margin: 10px 0 8px;">
+            <div class="filter-chips" id="adminUserCategoryFilter">
+              <button class="chip active" data-admin-cat="all" type="button" data-i18n="admin.catAll">All Accounts</button>
+              <button class="chip" data-admin-cat="admin" type="button" data-i18n="admin.catAdmins">Admins</button>
+              <button class="chip" data-admin-cat="user" type="button" data-i18n="admin.catUsers">Standard Users</button>
+            </div>
+          </div>
+
+          <div class="table-wrap preview-table-wrap">
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th data-i18n="th.accountNo">Account No</th>
+                  <th data-i18n="th.accountName">Account Name</th>
+                  <th class="num" data-i18n="th.amount">Amount</th>
+                  <th data-i18n="th.instShort">Inst.</th>
+                  <th data-i18n="th.paidDate">Paid Date</th>
+                  <th data-i18n="th.aslaasRef">ASLAAS / Ref</th>
+                  <th data-i18n="th.matchPreview">Match Preview</th>
+                </tr>
+              </thead>
+              <tbody id="paidPreviewBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="paidUpdateModal" type="button" data-i18n="btn.cancel">Cancel</button>
+        <button id="confirmPaidUpdateBtn" class="btn btn-primary" type="button" disabled data-i18n="paidModal.applyBtn">Apply Payment Updates</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Upload Lots & History -->
+  <div id="lotsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="lotsModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="lotsModalTitle" data-i18n="lotsModal.title">Uploaded Lots &amp; Rollback History</h2>
+          <p class="muted-text" data-i18n="lotsModal.subtitle">Inspect uploaded lots with exact date &amp; time, edit individual rows, or delete/revert an incorrect lot.</p>
+        </div>
+        <button class="icon-close" data-close-modal="lotsModal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="table-wrap" style="max-height: 220px; border: 1px solid var(--border); border-radius: var(--radius-sm); margin-bottom: 14px;">
+          <table class="data-table compact">
+            <thead>
+              <tr>
+                <th data-i18n="th.uploadedDateTime">Uploaded Date &amp; Time</th>
+                <th data-i18n="th.type">Type</th>
+                <th data-i18n="th.lotLabel">Lot Label</th>
+                <th data-i18n="th.records">Records</th>
+                <th class="num" data-i18n="th.totalAmount">Total Amount</th>
+                <th class="right" data-i18n="th.actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="lotsListBody"></tbody>
+          </table>
+        </div>
+
+        <div id="lotInspectorWrap" class="hidden">
+          <div class="preview-header" style="justify-content: space-between;">
+            <strong id="lotInspectorTitle">Lot Rows</strong>
+            <span id="lotInspectorSub" class="muted-text"></span>
+          </div>
+          <div class="toolbar" style="margin: 10px 0 8px;">
+            <div class="filter-chips" id="adminUserCategoryFilter">
+              <button class="chip active" data-admin-cat="all" type="button" data-i18n="admin.catAll">All Accounts</button>
+              <button class="chip" data-admin-cat="admin" type="button" data-i18n="admin.catAdmins">Admins</button>
+              <button class="chip" data-admin-cat="user" type="button" data-i18n="admin.catUsers">Standard Users</button>
+            </div>
+          </div>
+
+          <div class="table-wrap preview-table-wrap">
+            <table class="data-table compact">
+              <thead id="lotInspectorHead"></thead>
+              <tbody id="lotInspectorBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="lotsModal" type="button" data-i18n="btn.close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Edit Payment Entry -->
+  <div id="editPaymentModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editPaymentModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="editPaymentModalTitle" data-i18n="editPay.title">Update Payment Entry</h2>
+          <p id="editPaymentSub" class="muted-text"></p>
+        </div>
+        <button class="icon-close" data-close-modal="editPaymentModal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="editPaymentForm" class="modal-body form-grid">
+        <input type="hidden" id="editPayId" />
+        <label class="form-field">
+          <span data-i18n="editPay.count">Installments Count</span>
+          <input type="number" id="editPayCount" min="1" max="60" required />
+        </label>
+        <label class="form-field">
+          <span data-i18n="editPay.date">Payment Date</span>
+          <input type="date" id="editPayDate" required />
+        </label>
+        <label class="form-field full">
+          <span data-i18n="editPay.ref">Reference / ASLAAS / Note</span>
+          <input type="text" id="editPayNote" data-i18n-placeholder="editPay.refPlaceholder" placeholder="ASLAAS / Note" />
+        </label>
+        <div class="modal-footer full">
+          <button class="btn btn-ghost" data-close-modal="editPaymentModal" type="button" data-i18n="btn.cancel">Cancel</button>
+          <button class="btn btn-primary" type="submit" data-i18n="editPay.save">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Security & App Lock Setup -->
+  <div id="securityModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="securityModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="securityModalTitle" data-i18n="sec.title">App Lock &amp; Security</h2>
+          <p class="muted-text" data-i18n="sec.subtitle">Set or change password, add Fingerprint / Touch ID, and configure Forgot Password recovery (locks on refresh &amp; after 3 min idle; synced across devices)</p>
+        </div>
+        <button class="icon-close" data-close-modal="securityModal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="securityForm" class="modal-body form-grid">
+        <div class="full status-info-box" id="securityStatusBox"></div>
+
+        <div class="full users-panel" id="secUsersWrap">
+          <div class="users-panel-head">
+            <strong data-i18n="sec.usersTitle">Login Users (Multi-User Access)</strong>
+            <div class="action-group">
+              <button id="secOpenAdminBtn" class="btn btn-sm btn-ghost hidden" type="button" data-i18n="sec.openAdminBtn">🛡️ Admin Console</button>
+              <button id="secAddNewUserBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="sec.addNewUserBtn">+ Add New User</button>
+            </div>
+          </div>
+          <div id="secUsersList" class="users-list-box"></div>
+        </div>
+
+        <label class="form-field">
+          <span data-i18n="sec.userIdLabel">User ID *</span>
+          <input type="text" id="secUserIdInput" required minlength="2" maxlength="32" pattern="[A-Za-z0-9._-]{2,32}" data-i18n-placeholder="sec.userIdPlaceholder" placeholder="e.g. admin or rahul" autocomplete="username" autocapitalize="none" spellcheck="false" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="sec.displayNameLabel">Display Name (Optional)</span>
+          <input type="text" id="secDisplayNameInput" maxlength="40" data-i18n-placeholder="sec.displayNamePlaceholder" placeholder="e.g. Ramesh Kumar" />
+        </label>
+        <label class="form-field full" id="secCategoryWrap">
+          <span data-i18n="auth.categoryLabel">Login Category (User / Admin) *</span>
+          <select id="secCategorySelect">
+            <option value="user" data-i18n="admin.roleUser">Standard User</option>
+            <option value="admin" data-i18n="admin.roleAdmin">Administrator</option>
+          </select>
+        </label>
+
+        <label class="form-field full hidden" id="secCurrentPasswordWrap">
+          <span data-i18n="sec.curPwd">Current Password (required to change password)</span>
+          <input type="password" id="secCurrentPasswordInput" data-i18n-placeholder="sec.curPwdPlaceholder" placeholder="Enter current password" autocomplete="current-password" />
+        </label>
+
+        <label class="form-field">
+          <span id="secNewPasswordLabel" data-i18n="sec.appPwd">App Password (min 4 chars)</span>
+          <input type="password" id="secPasswordInput" minlength="4" data-i18n-placeholder="sec.pwdPlaceholder" placeholder="Enter password" autocomplete="new-password" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="sec.confirmPwd">Confirm Password</span>
+          <input type="password" id="secPasswordConfirm" minlength="4" data-i18n-placeholder="sec.confirmPwdPlaceholder" placeholder="Confirm password" autocomplete="new-password" />
+        </label>
+
+        <div class="full divider"></div>
+
+        <label class="form-field">
+          <span data-i18n="sec.recQ">Recovery Question (for Forgot Password)</span>
+          <input type="text" id="secRecoveryQuestion" data-i18n-placeholder="sec.recQPlaceholder" placeholder="e.g. What is your birth city?" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="sec.recA">Recovery Answer</span>
+          <input type="text" id="secRecoveryAnswer" data-i18n-placeholder="sec.recAPlaceholder" placeholder="Answer (case-insensitive)" />
+        </label>
+
+        <div class="full recovery-key-box hidden" id="secRecoveryKeyBox">
+          <div>
+            <strong data-i18n="sec.saveBackupKey">Save Your Backup Recovery Key:</strong>
+            <code id="secRecoveryKeyText" class="mono-num"></code>
+          </div>
+          <button id="secCopyKeyBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="sec.copyKey">Copy Key</button>
+        </div>
+
+        <div class="full validation-msg hidden" id="secValidationMsg"></div>
+
+        <div class="full recovery-key-box hidden" id="secIpSwitchBox">
+          <div>
+            <strong data-i18n="sec.ipNeedLocalhost">Fingerprint requires localhost:</strong>
+            <span class="muted-text" data-i18n="sec.ipNeedDesc">Browser Touch ID / Fingerprint cannot run on 127.0.0.1. Switch to localhost (your SQLite data stays intact).</span>
+          </div>
+          <a id="secLocalhostLink" class="btn btn-sm btn-primary" href="http://localhost:8080/" data-i18n="sec.openLocalhost">Open localhost</a>
+        </div>
+
+        <div class="full divider"></div>
+        <div class="full backup-row">
+          <div class="action-group">
+            <button id="secRegisterBioBtn" class="btn btn-secondary" type="button" data-i18n="sec.addBio">Add Fingerprint / Touch ID</button>
+            <button id="secRemoveBioBtn" class="btn btn-ghost hidden" type="button" data-i18n="sec.removeBio">Remove Fingerprint</button>
+          </div>
+          <button id="secDisableLockBtn" class="btn btn-danger-outline hidden" type="button" data-i18n="sec.disableLock">Disable App Lock</button>
+        </div>
+        <div class="modal-footer full">
+          <button class="btn btn-ghost" data-close-modal="securityModal" type="button" data-i18n="btn.close">Close</button>
+          <button id="secSubmitBtn" class="btn btn-primary" type="submit" data-i18n="sec.saveEnable">Save &amp; Enable Lock</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Add / Edit FD Account -->
+  <div id="fdModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fdModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="fdModalTitle" data-i18n="fd.modalAddTitle">Add FD Account</h2>
+        <button class="icon-close" data-close-modal="fdModal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="fdForm" class="modal-body form-grid">
+        <input type="hidden" id="fdFormId" />
+        <label class="form-field">
+          <span data-i18n="fd.fieldNo">FD Account / Receipt No *</span>
+          <input type="text" id="fdFormNo" required placeholder="e.g. FD-2026-10045" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldHolder">Account Holder Name *</span>
+          <input type="text" id="fdFormHolder" required placeholder="e.g. Ramesh Kumar" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldBank">Bank / Post Office / Branch</span>
+          <input type="text" id="fdFormBank" placeholder="e.g. India Post TD / SBI" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldPrincipal">Principal Amount (₹) *</span>
+          <input type="number" id="fdFormPrincipal" required min="100" step="1" placeholder="100000" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldRate">Annual Interest Rate (% p.a.) *</span>
+          <input type="number" id="fdFormRate" required min="0" max="25" step="0.05" value="7.1" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldTenure">Tenure (Months) *</span>
+          <input type="number" id="fdFormTenure" required min="1" max="240" value="12" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldStartDate">Start Date *</span>
+          <input type="date" id="fdFormStartDate" required />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldMaturityDate">Maturity Date *</span>
+          <input type="date" id="fdFormMaturityDate" required />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldCompounding">Compounding Frequency</span>
+          <select id="fdFormCompounding">
+            <option value="quarterly" data-i18n="fd.compQuarterly">Quarterly (Standard Bank / Post TD)</option>
+            <option value="monthly" data-i18n="fd.compMonthly">Monthly</option>
+            <option value="half_yearly" data-i18n="fd.compHalfYearly">Half-Yearly (Semi-Annual)</option>
+            <option value="yearly" data-i18n="fd.compYearly">Yearly</option>
+            <option value="simple" data-i18n="fd.compSimple">Simple Interest</option>
+          </select>
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldPayout">Payout Type</span>
+          <select id="fdFormPayout">
+            <option value="cumulative" data-i18n="fd.payCumulative">Cumulative (Paid on Maturity)</option>
+            <option value="monthly_payout" data-i18n="fd.payMonthly">Monthly Interest Payout</option>
+            <option value="quarterly_payout" data-i18n="fd.payQuarterly">Quarterly Interest Payout</option>
+            <option value="half_yearly_payout" data-i18n="fd.payHalfYearly">Half-Yearly Interest Payout</option>
+            <option value="yearly_payout" data-i18n="fd.payYearly">Yearly Interest Payout</option>
+          </select>
+        </label>
+        <label class="form-field">
+          <span class="field-head-inline">
+            <span data-i18n="fd.fieldMaturityAmt">Maturity Amount (₹, auto or custom)</span>
+            <button id="fdRecalcBtn" class="link-btn" type="button" data-i18n="fd.recalcBtn">Auto-calc</button>
+          </span>
+          <input type="number" id="fdFormMaturityAmt" min="0" step="0.01" placeholder="Auto-calculated" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldStatus">FD Status</span>
+          <select id="fdFormStatus">
+            <option value="active" data-i18n="fd.statusActive">Active</option>
+            <option value="renewed" data-i18n="fd.statusRenewed">Renewed</option>
+            <option value="closed" data-i18n="fd.statusClosed">Closed / Withdrawn</option>
+          </select>
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldNominee">Nominee (Optional)</span>
+          <input type="text" id="fdFormNominee" placeholder="Nominee name" />
+        </label>
+        <div class="form-field" style="justify-content: flex-end;">
+          <label class="radio-inline">
+            <input type="checkbox" id="fdFormAutoRenew" />
+            <span data-i18n="fd.fieldAutoRenew">Auto-Renew on Maturity</span>
+          </label>
+        </div>
+        <div class="pay-summary-box full" id="fdCalcPreviewBox"></div>
+        <label class="form-field full">
+          <span data-i18n="accModal.notes">Notes (Optional)</span>
+          <input type="text" id="fdFormNotes" data-i18n-placeholder="accModal.notesPlaceholder" placeholder="Branch / certificate remark" />
+        </label>
+        <div class="modal-footer full">
+          <button class="btn btn-ghost" data-close-modal="fdModal" type="button" data-i18n="btn.cancel">Cancel</button>
+          <button class="btn btn-primary" type="submit" data-i18n="fd.saveBtn">Save FD</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Renew FD -->
+  <div id="fdRenewModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fdRenewModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="fdRenewModalTitle" data-i18n="fd.renewTitle">Renew Fixed Deposit</h2>
+          <p id="fdRenewSub" class="muted-text"></p>
+        </div>
+        <button class="icon-close" data-close-modal="fdRenewModal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="fdRenewForm" class="modal-body form-grid">
+        <input type="hidden" id="fdRenewId" />
+        <label class="form-field">
+          <span data-i18n="fd.renewStart">New Start Date *</span>
+          <input type="date" id="fdRenewStart" required />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldTenure">New Tenure (Months) *</span>
+          <input type="number" id="fdRenewTenure" min="1" max="240" value="12" required />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldRate">New Interest Rate (% p.a.) *</span>
+          <input type="number" id="fdRenewRate" min="0" max="25" step="0.05" value="7.1" required />
+        </label>
+        <div class="form-field" style="justify-content: flex-end;">
+          <label class="radio-inline">
+            <input type="checkbox" id="fdRenewIncludeInterest" checked />
+            <span data-i18n="fd.renewIncInt">Reinvest full maturity value (Principal + Interest)</span>
+          </label>
+        </div>
+        <div class="pay-summary-box full" id="fdRenewPreviewBox"></div>
+        <div class="modal-footer full">
+          <button class="btn btn-ghost" data-close-modal="fdRenewModal" type="button" data-i18n="btn.cancel">Cancel</button>
+          <button class="btn btn-primary" type="submit" data-i18n="fd.renewSubmitBtn">Confirm Renewal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Import FD CSV / Paste -->
+  <div id="fdImportModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fdImportModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="fdImportModalTitle" data-i18n="fd.importTitle">Import FD Accounts (CSV / Text)</h2>
+          <p class="muted-text" data-i18n="fd.importSub">Columns: FD No, Holder Name, Bank/Branch, Principal, Rate %, Tenure (Mo), Start Date</p>
+        </div>
+        <button class="icon-close" data-close-modal="fdImportModal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="import-dropzone" id="fdDropzone">
+          <input type="file" id="fdFileInput" accept=".csv,.txt" hidden />
+          <p><strong data-i18n="fd.dropText">Drop an FD CSV file here</strong> <span data-i18n="import.or">or</span> <button id="fdBrowseBtn" class="link-btn" type="button" data-i18n="import.browse">browse file</button></p>
+        </div>
+        <label class="field-label" for="fdPasteText" data-i18n="import.pasteLabel">Or paste table rows directly:</label>
+        <textarea id="fdPasteText" class="textarea-code" rows="4" placeholder="FD-2026-101, Ramesh Kumar, India Post TD, 100000, 7.5, 60, 15-01-2026"></textarea>
+        <div class="inline-actions">
+          <button id="fdParseBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="import.parseBtn">Parse Pasted Text</button>
+          <span id="fdImportStatus" class="muted-text"></span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="fdImportModal" type="button" data-i18n="btn.cancel">Cancel</button>
+        <button id="fdConfirmImportBtn" class="btn btn-primary" type="button" disabled data-i18n="import.confirmBtn">Import Accounts</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- FULLSCREEN BLURRED LOCK POPUP OVERLAY -->
+  <div id="lockOverlay" class="lock-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="lockOverlayTitle">
+    <div class="lock-card">
+      <div class="lock-icon" aria-hidden="true">
+        <img src="/favicon.svg?v=19" alt="RD &amp; FD Ledger Logo" class="lock-logo-img" />
+        <span class="lock-badge-mini">🔒</span>
+      </div>
+      <h2 id="lockOverlayTitle" data-i18n="lock.title">RD &amp; FD Ledger Login</h2>
+
+      <div id="authModeTabs" class="auth-tabs" role="tablist">
+        <button id="authTabLogin" class="auth-tab-btn active" type="button" role="tab" aria-selected="true" data-i18n="auth.tabLogin">Login</button>
+        <button id="authTabSignup" class="auth-tab-btn" type="button" role="tab" aria-selected="false" data-i18n="auth.tabSignup">Sign Up</button>
+      </div>
+
+      <div id="lockSignupPane" class="hidden">
+        <p id="lockSignupDesc" class="muted-text" data-i18n="signup.desc">Create your User ID and password to access RD Ledger and protect your data.</p>
+        <form id="lockSignupForm" class="lock-form">
+          <select id="signupCategorySelect" class="lock-input" data-i18n-aria-label="auth.categoryLabel" aria-label="Login Category">
+            <option value="admin" data-i18n="auth.catAdmin">Administrator (Admin)</option>
+            <option value="user" data-i18n="auth.catUser">Standard User (User)</option>
+          </select>
+          <input
+            type="text"
+            id="signupUserIdInput"
+            class="lock-input"
+            minlength="2"
+            maxlength="32"
+            pattern="[A-Za-z0-9._-]{2,32}"
+            data-i18n-placeholder="sec.userIdPlaceholder"
+            placeholder="e.g. admin or rahul"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          />
+          <input
+            type="text"
+            id="signupDisplayNameInput"
+            class="lock-input"
+            maxlength="40"
+            data-i18n-placeholder="sec.displayNamePlaceholder"
+            placeholder="Display Name (optional)"
+          />
+          <input
+            type="password"
+            id="signupPasswordInput"
+            class="lock-input"
+            minlength="4"
+            data-i18n-placeholder="sec.pwdPlaceholder"
+            placeholder="Enter password (min 4 chars)"
+            autocomplete="new-password"
+            required
+          />
+          <input
+            type="password"
+            id="signupConfirmInput"
+            class="lock-input"
+            minlength="4"
+            data-i18n-placeholder="sec.confirmPwdPlaceholder"
+            placeholder="Confirm password"
+            autocomplete="new-password"
+            required
+          />
+          <input
+            type="text"
+            id="signupRecQuestionInput"
+            class="lock-input"
+            data-i18n-placeholder="sec.recQPlaceholder"
+            placeholder="Recovery question (optional)"
+          />
+          <input
+            type="text"
+            id="signupRecAnswerInput"
+            class="lock-input"
+            data-i18n-placeholder="sec.recAPlaceholder"
+            placeholder="Recovery answer (optional)"
+          />
+          <div id="signupErrorText" class="lock-error"></div>
+          <button class="btn btn-primary lock-submit" type="submit" data-i18n="signup.submitBtn">Create Account &amp; Sign In</button>
+        </form>
+
+        <div id="signupRecoveryStep" class="hidden" style="margin-top: 12px; display: flex; flex-direction: column; gap: 10px;">
+          <div class="recovery-key-box">
+            <div>
+              <strong data-i18n="sec.saveBackupKey">Save Your Backup Recovery Key:</strong>
+              <code id="signupRecoveryKeyText" class="mono-num"></code>
+            </div>
+            <button id="signupCopyKeyBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="sec.copyKey">Copy Key</button>
+          </div>
+          <button id="signupContinueBtn" class="btn btn-primary lock-submit" type="button" data-i18n="signup.continueBtn">Continue to RD Ledger</button>
+        </div>
+
+        <div id="signupDemoWrap" class="hidden">
+          <div class="divider" style="margin: 14px 0;"></div>
+          <button id="lockTryDemoBtn" class="btn btn-secondary lock-submit" type="button" data-i18n="signup.tryDemoBtn">Try Sample Demo (First Time Only)</button>
+        </div>
+      </div>
+
+      <div id="lockUnlockPane">
+        <p id="lockReasonText" class="muted-text" data-i18n="lock.reasonDefault">Enter your User ID &amp; password or use fingerprint to unlock.</p>
+        <form id="lockUnlockForm" class="lock-form">
+          <select id="lockCategorySelect" class="lock-input" data-i18n-aria-label="auth.categoryLabel" aria-label="Login Category">
+            <option value="admin" data-i18n="auth.catAdmin">Administrator (Admin)</option>
+            <option value="user" data-i18n="auth.catUser">Standard User (User)</option>
+          </select>
+          <input
+            type="text"
+            id="lockUserIdInput"
+            class="lock-input"
+            data-i18n-placeholder="lock.userIdPlaceholder"
+            placeholder="Enter User ID (e.g. admin)"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          />
+          <input
+            type="password"
+            id="lockPasswordInput"
+            class="lock-input"
+            data-i18n-placeholder="lock.pwdPlaceholder"
+            placeholder="Enter app password"
+            autocomplete="current-password"
+            required
+          />
+          <div id="lockErrorText" class="lock-error"></div>
+          <button class="btn btn-primary lock-submit" type="submit" data-i18n="lock.unlockPwd">Unlock with Password</button>
+        </form>
+        <button id="lockBiometricBtn" class="btn btn-secondary lock-bio-btn hidden" type="button" data-i18n="lock.unlockBio">
+          Unlock with Fingerprint / Touch ID
+        </button>
+        <div class="lock-links">
+          <button id="lockForgotOpenBtn" class="link-btn" type="button" data-i18n="lock.forgotLink">Forgot Password?</button>
+        </div>
+      </div>
+
+      <div id="lockForgotPane" class="hidden">
+        <p class="muted-text" data-i18n="lock.forgotDesc">Verify your identity to reset your app password.</p>
+        <div id="forgotMethodSelector" class="forgot-methods">
+          <button id="forgotUseBioBtn" class="btn btn-secondary lock-bio-btn hidden" type="button" data-i18n="lock.resetBio">
+            Reset with Fingerprint / Touch ID
+          </button>
+
+          <form id="forgotForm" class="lock-form">
+            <div style="text-align: left;">
+              <label class="field-label" for="forgotUserIdInput" data-i18n="lock.userIdLabel">User ID</label>
+              <input
+                type="text"
+                id="forgotUserIdInput"
+                class="lock-input"
+                data-i18n-placeholder="lock.userIdPlaceholder"
+                placeholder="Enter User ID (e.g. admin)"
+                autocomplete="username"
+                autocapitalize="none"
+                spellcheck="false"
+              />
+            </div>
+            <div id="forgotQuestionWrap" class="hidden" style="text-align: left;">
+              <label class="field-label" id="forgotQuestionLabel"></label>
+              <input type="text" id="forgotAnswerInput" class="lock-input" data-i18n-placeholder="lock.ansPlaceholder" placeholder="Enter recovery answer" />
+            </div>
+            <div id="forgotKeyWrap" class="hidden" style="text-align: left;">
+              <label class="field-label" for="forgotKeyInput" data-i18n="lock.backupKeyLabel">Backup Recovery Key</label>
+              <input type="text" id="forgotKeyInput" class="lock-input mono-num" placeholder="RD-XXXX-XXXX" />
+            </div>
+            <div id="forgotNewPwdWrap" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+              <input type="password" id="forgotNewPassword" class="lock-input" minlength="4" data-i18n-placeholder="lock.newPwdPlaceholder" placeholder="New password (min 4 chars)" />
+              <input type="password" id="forgotConfirmPassword" class="lock-input" minlength="4" data-i18n-placeholder="lock.confirmNewPwdPlaceholder" placeholder="Confirm new password" />
+            </div>
+            <div id="forgotErrorText" class="lock-error"></div>
+            <button id="forgotSubmitBtn" class="btn btn-primary lock-submit hidden" type="submit" data-i18n="lock.resetSubmit">Reset Password &amp; Unlock</button>
+          </form>
+
+          <div class="divider" style="margin: 12px 0;"></div>
+          <button id="forgotEmergencyResetBtn" class="btn btn-sm btn-danger-outline" type="button" data-i18n="lock.emergencyReset">
+            Reset Lock &amp; Clear Data (Last Resort)
+          </button>
+          <div class="lock-links">
+            <button id="forgotBackBtn" class="link-btn" type="button" data-i18n="lock.backUnlock">← Back to Unlock</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/rd-engine.js?v=23"></script>
+  <script src="/js/fd-engine.js?v=23"></script>
+  <script src="/js/pdf-parser.js?v=23"></script>
+  <script src="/js/api-client.js?v=23"></script>
+  <script src="/js/i18n.js?v=23"></script>
+  <script src="/js/app-lock.js?v=23"></script>
+  <script src="/js/app.js?v=23"></script>
+</body>
+</html>

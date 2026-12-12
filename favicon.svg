@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="rdLogoGrad" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f766e" />
+      <stop offset="100%" stop-color="#115e59" />
+    </linearGradient>
+    <linearGradient id="rdGoldGrad" x1="20" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#d97706" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#rdLogoGrad)" />
+  <rect x="6" y="6" width="52" height="52" rx="12" stroke="rgba(255,255,255,0.2)" stroke-width="1.5" />
+  <path d="M18 20C18 17.7909 19.7909 16 22 16H42C44.2091 16 46 17.7909 46 20V32.5C46 41.2 38.6 47.2 32 50C25.4 47.2 18 41.2 18 32.5V20Z" fill="rgba(255,255,255,0.12)" stroke="#ffffff" stroke-width="2" />
+  <path d="M25 24H39M25 29.5H37M28 24C31.8 24 34 26.2 34 29.5C34 32.8 31.8 34.8 27.2 34.8L36.5 43" stroke="url(#rdGoldGrad)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+</svg>
