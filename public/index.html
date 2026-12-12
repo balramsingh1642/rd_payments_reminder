@@ -19,7 +19,9 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/css/styles.css?v=18" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=19" />
+  <link rel="apple-touch-icon" href="/favicon.svg?v=19" />
+  <link rel="stylesheet" href="/css/styles.css?v=19" />
 </head>
 <body>
   <div class="app-shell">
@@ -27,10 +29,12 @@
     <header class="topbar">
       <div class="topbar-left">
         <div class="brand">
-          <div class="brand-mark" aria-hidden="true">RD</div>
+          <div class="brand-mark" aria-hidden="true">
+            <img src="/favicon.svg?v=19" alt="" class="brand-logo-img" />
+          </div>
           <div>
-            <h1 class="brand-title" data-i18n="brand.title">RD Ledger</h1>
-            <p class="brand-subtitle" data-i18n="brand.subtitle">60-Month Installment &amp; Half-Month Cycle Tracker</p>
+            <h1 class="brand-title" data-i18n="brand.title">RD &amp; FD Ledger</h1>
+            <p class="brand-subtitle" data-i18n="brand.subtitle">60-Month RD Installment &amp; Fixed Deposit Manager</p>
           </div>
         </div>
         <span id="connectionBadge" class="conn-badge" data-i18n="conn.connecting" data-i18n-title="conn.title" title="Active storage architecture">Connecting...</span>
@@ -58,25 +62,36 @@
           <span id="maskToggleLabel" data-i18n="ctrl.maskOn">Mask A/C: ON (•••3)</span>
         </button>
 
-        <button id="openLotsBtn" class="btn btn-ghost" type="button" data-i18n-title="ctrl.lotsTitle" title="View, update, or delete uploaded lots">
-          <span data-i18n="ctrl.lots">Lots</span> (<span id="lotsCountBadge">0</span>)
-        </button>
-
         <button id="appLockBtn" class="btn btn-ghost" type="button" data-i18n-title="ctrl.appLockTitle" title="Configure or lock app screen">
           🔒 <span id="appLockBtnLabel" data-i18n="ctrl.setLock">Set Lock</span>
         </button>
 
-        <button id="openImportBtn" class="btn btn-secondary" type="button" data-i18n="ctrl.importMaster">
-          Import Master PDF
-        </button>
+        <div id="rdTopActions" class="module-top-actions">
+          <button id="openLotsBtn" class="btn btn-ghost" type="button" data-i18n-title="ctrl.lotsTitle" title="View, update, or delete uploaded lots">
+            <span data-i18n="ctrl.lots">Lots</span> (<span id="lotsCountBadge">0</span>)
+          </button>
 
-        <button id="openPaidUpdateBtn" class="btn btn-secondary" type="button" data-i18n="ctrl.paidUpdate" data-i18n-title="ctrl.paidUpdateTitle" title="Upload Paid Installments Lot PDF / CSV to mark installments paid">
-          Upload Paid Update
-        </button>
+          <button id="openImportBtn" class="btn btn-secondary" type="button" data-i18n="ctrl.importMaster">
+            Import Master PDF
+          </button>
 
-        <button id="openAddModalBtn" class="btn btn-primary" type="button" data-i18n="ctrl.addAccount">
-          + Add Account
-        </button>
+          <button id="openPaidUpdateBtn" class="btn btn-secondary" type="button" data-i18n="ctrl.paidUpdate" data-i18n-title="ctrl.paidUpdateTitle" title="Upload Paid Installments Lot PDF / CSV to mark installments paid">
+            Upload Paid Update
+          </button>
+
+          <button id="openAddModalBtn" class="btn btn-primary" type="button" data-i18n="ctrl.addAccount">
+            + Add Account
+          </button>
+        </div>
+
+        <div id="fdTopActions" class="module-top-actions hidden">
+          <button id="openFdImportBtn" class="btn btn-secondary" type="button" data-i18n="fd.importBtn">
+            Import FD CSV
+          </button>
+          <button id="openAddFdModalBtn" class="btn btn-primary" type="button" data-i18n="fd.addBtn">
+            + Add FD
+          </button>
+        </div>
 
         <button id="openUsersBtn" class="btn btn-ghost" type="button" data-i18n-title="ctrl.usersTitle" title="Manage multiple login User IDs, passwords, and fingerprints">
           👥 <span data-i18n="ctrl.users">Users</span> (<span id="usersCountBadge">0</span>)
@@ -88,7 +103,36 @@
       </div>
     </header>
 
-    <!-- Primary Tab Navigation -->
+    <!-- Primary Module Switcher: RD Management vs FD Management -->
+    <div id="moduleSwitcher" class="module-switcher" role="tablist" aria-label="Account Modules">
+      <button id="modBtnRd" class="module-pill active" data-module="rd" role="tab" aria-selected="true" type="button">
+        <span aria-hidden="true">📘</span>
+        <span data-i18n="mod.rd">RD Management</span>
+        <span id="modBadgeRd" class="tab-count">0</span>
+      </button>
+      <button id="modBtnFd" class="module-pill" data-module="fd" role="tab" aria-selected="false" type="button">
+        <span aria-hidden="true">🏦</span>
+        <span data-i18n="mod.fd">FD Management</span>
+        <span id="modBadgeFd" class="tab-count">0</span>
+      </button>
+    </div>
+
+    <!-- Demo Preview Banner (First-Time Demo Only) -->
+    <section id="demoBanner" class="demo-banner hidden">
+      <div>
+        <strong data-i18n="demo.bannerTitle">Demo Preview Mode</strong>
+        <p class="muted-text" data-i18n="demo.bannerDesc">Sample accounts loaded for first-time preview. Create an account / sign in to upload PDFs or manage real RD accounts.</p>
+      </div>
+      <div class="action-group">
+        <button id="demoDownloadPdfBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="hero.samplePdfBtn">Download Sample PDF</button>
+        <button id="demoExitBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="demo.exitBtn">Finish Demo</button>
+        <button id="demoSignInBtn" class="btn btn-sm btn-primary" type="button" data-i18n="demo.signInBtn">Login / Create Account</button>
+      </div>
+    </section>
+
+    <!-- MODULE 1: RD MANAGEMENT -->
+    <section id="module-rd" class="module-section">
+    <!-- Primary RD Tab Navigation -->
     <nav class="tab-bar" role="tablist" aria-label="Main sections">
       <button class="tab-btn active" data-tab="dashboard" role="tab" aria-selected="true" data-i18n="tab.dashboard">
         Dashboard
@@ -106,19 +150,6 @@
         <span id="tabBadgeAll" class="tab-count">0</span>
       </button>
     </nav>
-
-    <!-- Demo Preview Banner (First-Time Demo Only) -->
-    <section id="demoBanner" class="demo-banner hidden">
-      <div>
-        <strong data-i18n="demo.bannerTitle">Demo Preview Mode</strong>
-        <p class="muted-text" data-i18n="demo.bannerDesc">Sample accounts loaded for first-time preview. Create an account / sign in to upload PDFs or manage real RD accounts.</p>
-      </div>
-      <div class="action-group">
-        <button id="demoDownloadPdfBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="hero.samplePdfBtn">Download Sample PDF</button>
-        <button id="demoExitBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="demo.exitBtn">Finish Demo</button>
-        <button id="demoSignInBtn" class="btn btn-sm btn-primary" type="button" data-i18n="demo.signInBtn">Login / Create Account</button>
-      </div>
-    </section>
 
     <!-- Empty State Banner (when 0 accounts) -->
     <section id="emptyOnboarding" class="empty-hero hidden">
@@ -489,6 +520,81 @@
         </div>
       </section>
     </main>
+    </section>
+
+    <!-- MODULE 2: FD MANAGEMENT -->
+    <section id="module-fd" class="module-section hidden">
+      <section id="fdEmptyOnboarding" class="empty-hero hidden">
+        <div class="empty-hero-content">
+          <h2 data-i18n="fd.heroTitle">Track Your Fixed Deposits (FD / TD) &amp; Maturity Reminders</h2>
+          <p data-i18n="fd.heroDesc">
+            Add Fixed Deposits with principal, interest rate, compounding frequency, start date, and nominee. Get 30-day maturity reminders, interest projections, and one-click renewals.
+          </p>
+          <div class="empty-hero-actions">
+            <button id="fdHeroAddBtn" class="btn btn-primary" type="button" data-i18n="fd.addBtn">+ Add FD</button>
+            <button id="fdHeroImportBtn" class="btn btn-secondary" type="button" data-i18n="fd.importBtn">Import FD CSV</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="kpi-grid">
+        <article class="kpi-card">
+          <div class="kpi-label" data-i18n="fd.kpiTotal">Total FD Accounts</div>
+          <div id="fdKpiTotal" class="kpi-value">0</div>
+          <div id="fdKpiTotalSub" class="kpi-sub">0 active · 0 closed</div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-label" data-i18n="fd.kpiPrincipal">Principal Invested</div>
+          <div id="fdKpiPrincipal" class="kpi-value">₹0</div>
+          <div id="fdKpiPrincipalSub" class="kpi-sub">Avg rate: 0% p.a.</div>
+        </article>
+        <article class="kpi-card accent-ok">
+          <div class="kpi-label" data-i18n="fd.kpiMaturity">Projected Maturity Value</div>
+          <div id="fdKpiMaturity" class="kpi-value">₹0</div>
+          <div id="fdKpiInterestSub" class="kpi-sub">Est. interest: ₹0</div>
+        </article>
+        <article class="kpi-card accent-warn">
+          <div class="kpi-label" data-i18n="fd.kpiMaturing">Maturing ≤ 30d / Due</div>
+          <div id="fdKpiMaturingCount" class="kpi-value">0</div>
+          <div id="fdKpiMaturingSub" class="kpi-sub">₹0 value due soon</div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="toolbar">
+          <div class="filter-chips" id="fdFilterChips">
+            <button class="chip active" data-fd-filter="all" type="button" data-i18n="fd.filterAll">All FDs</button>
+            <button class="chip" data-fd-filter="maturing_soon" type="button" data-i18n="fd.filterSoon">Maturing ≤ 30d</button>
+            <button class="chip" data-fd-filter="matured_due" type="button" data-i18n="fd.filterDue">Matured (Action)</button>
+            <button class="chip" data-fd-filter="active" type="button" data-i18n="fd.filterActive">Active</button>
+            <button class="chip" data-fd-filter="closed_pool" type="button" data-i18n="fd.filterClosed">Closed / Renewed</button>
+          </div>
+          <div class="toolbar-right">
+            <input type="search" id="fdSearch" class="input-search" data-i18n-placeholder="fd.searchPlaceholder" placeholder="Search FD no, holder, bank..." />
+            <button id="exportFdCsvBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="btn.exportCsv">Export CSV</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table mobile-cards">
+            <thead>
+              <tr>
+                <th data-i18n="fd.thNo">FD No</th>
+                <th data-i18n="fd.thHolder">Holder Name</th>
+                <th data-i18n="fd.thBank">Bank / Branch</th>
+                <th class="num" data-i18n="fd.thPrincipal">Principal</th>
+                <th data-i18n="fd.thRateTenure">Rate &amp; Tenure</th>
+                <th data-i18n="fd.thMaturityDate">Maturity Date</th>
+                <th class="num" data-i18n="fd.thMaturityAmt">Maturity Value</th>
+                <th data-i18n="th.status">Status</th>
+                <th class="right" data-i18n="th.actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="fdTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
   </div>
 
   <!-- MODAL: Import PDF / CSV / Paste -->
@@ -1132,12 +1238,176 @@
     </div>
   </div>
 
+  <!-- MODAL: Add / Edit FD Account -->
+  <div id="fdModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fdModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="fdModalTitle" data-i18n="fd.modalAddTitle">Add FD Account</h2>
+        <button class="icon-close" data-close-modal="fdModal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="fdForm" class="modal-body form-grid">
+        <input type="hidden" id="fdFormId" />
+        <label class="form-field">
+          <span data-i18n="fd.fieldNo">FD Account / Receipt No *</span>
+          <input type="text" id="fdFormNo" required placeholder="e.g. FD-2026-10045" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldHolder">Account Holder Name *</span>
+          <input type="text" id="fdFormHolder" required placeholder="e.g. Ramesh Kumar" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldBank">Bank / Post Office / Branch</span>
+          <input type="text" id="fdFormBank" placeholder="e.g. India Post TD / SBI" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldPrincipal">Principal Amount (₹) *</span>
+          <input type="number" id="fdFormPrincipal" required min="100" step="1" placeholder="100000" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldRate">Annual Interest Rate (% p.a.) *</span>
+          <input type="number" id="fdFormRate" required min="0" max="25" step="0.05" value="7.1" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldTenure">Tenure (Months) *</span>
+          <input type="number" id="fdFormTenure" required min="1" max="240" value="12" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldStartDate">Start Date *</span>
+          <input type="date" id="fdFormStartDate" required />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldMaturityDate">Maturity Date *</span>
+          <input type="date" id="fdFormMaturityDate" required />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldCompounding">Compounding Frequency</span>
+          <select id="fdFormCompounding">
+            <option value="quarterly" data-i18n="fd.compQuarterly">Quarterly (Standard Bank / Post TD)</option>
+            <option value="monthly" data-i18n="fd.compMonthly">Monthly</option>
+            <option value="yearly" data-i18n="fd.compYearly">Yearly</option>
+            <option value="simple" data-i18n="fd.compSimple">Simple Interest</option>
+          </select>
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldPayout">Payout Type</span>
+          <select id="fdFormPayout">
+            <option value="cumulative" data-i18n="fd.payCumulative">Cumulative (Paid on Maturity)</option>
+            <option value="monthly_payout" data-i18n="fd.payMonthly">Monthly Interest Payout</option>
+            <option value="quarterly_payout" data-i18n="fd.payQuarterly">Quarterly Interest Payout</option>
+          </select>
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldMaturityAmt">Maturity Amount (₹, auto or custom)</span>
+          <input type="number" id="fdFormMaturityAmt" min="0" step="0.01" placeholder="Auto-calculated" />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldStatus">FD Status</span>
+          <select id="fdFormStatus">
+            <option value="active" data-i18n="fd.statusActive">Active</option>
+            <option value="renewed" data-i18n="fd.statusRenewed">Renewed</option>
+            <option value="closed" data-i18n="fd.statusClosed">Closed / Withdrawn</option>
+          </select>
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldNominee">Nominee (Optional)</span>
+          <input type="text" id="fdFormNominee" placeholder="Nominee name" />
+        </label>
+        <div class="form-field" style="justify-content: flex-end;">
+          <label class="radio-inline">
+            <input type="checkbox" id="fdFormAutoRenew" />
+            <span data-i18n="fd.fieldAutoRenew">Auto-Renew on Maturity</span>
+          </label>
+        </div>
+        <div class="pay-summary-box full" id="fdCalcPreviewBox"></div>
+        <label class="form-field full">
+          <span data-i18n="accModal.notes">Notes (Optional)</span>
+          <input type="text" id="fdFormNotes" data-i18n-placeholder="accModal.notesPlaceholder" placeholder="Branch / certificate remark" />
+        </label>
+        <div class="modal-footer full">
+          <button class="btn btn-ghost" data-close-modal="fdModal" type="button" data-i18n="btn.cancel">Cancel</button>
+          <button class="btn btn-primary" type="submit" data-i18n="fd.saveBtn">Save FD</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Renew FD -->
+  <div id="fdRenewModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fdRenewModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="fdRenewModalTitle" data-i18n="fd.renewTitle">Renew Fixed Deposit</h2>
+          <p id="fdRenewSub" class="muted-text"></p>
+        </div>
+        <button class="icon-close" data-close-modal="fdRenewModal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="fdRenewForm" class="modal-body form-grid">
+        <input type="hidden" id="fdRenewId" />
+        <label class="form-field">
+          <span data-i18n="fd.renewStart">New Start Date *</span>
+          <input type="date" id="fdRenewStart" required />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldTenure">New Tenure (Months) *</span>
+          <input type="number" id="fdRenewTenure" min="1" max="240" value="12" required />
+        </label>
+        <label class="form-field">
+          <span data-i18n="fd.fieldRate">New Interest Rate (% p.a.) *</span>
+          <input type="number" id="fdRenewRate" min="0" max="25" step="0.05" value="7.1" required />
+        </label>
+        <div class="form-field" style="justify-content: flex-end;">
+          <label class="radio-inline">
+            <input type="checkbox" id="fdRenewIncludeInterest" checked />
+            <span data-i18n="fd.renewIncInt">Reinvest full maturity value (Principal + Interest)</span>
+          </label>
+        </div>
+        <div class="pay-summary-box full" id="fdRenewPreviewBox"></div>
+        <div class="modal-footer full">
+          <button class="btn btn-ghost" data-close-modal="fdRenewModal" type="button" data-i18n="btn.cancel">Cancel</button>
+          <button class="btn btn-primary" type="submit" data-i18n="fd.renewSubmitBtn">Confirm Renewal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Import FD CSV / Paste -->
+  <div id="fdImportModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fdImportModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="fdImportModalTitle" data-i18n="fd.importTitle">Import FD Accounts (CSV / Text)</h2>
+          <p class="muted-text" data-i18n="fd.importSub">Columns: FD No, Holder Name, Bank/Branch, Principal, Rate %, Tenure (Mo), Start Date</p>
+        </div>
+        <button class="icon-close" data-close-modal="fdImportModal" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="import-dropzone" id="fdDropzone">
+          <input type="file" id="fdFileInput" accept=".csv,.txt" hidden />
+          <p><strong data-i18n="fd.dropText">Drop an FD CSV file here</strong> <span data-i18n="import.or">or</span> <button id="fdBrowseBtn" class="link-btn" type="button" data-i18n="import.browse">browse file</button></p>
+        </div>
+        <label class="field-label" for="fdPasteText" data-i18n="import.pasteLabel">Or paste table rows directly:</label>
+        <textarea id="fdPasteText" class="textarea-code" rows="4" placeholder="FD-2026-101, Ramesh Kumar, India Post TD, 100000, 7.5, 60, 15-01-2026"></textarea>
+        <div class="inline-actions">
+          <button id="fdParseBtn" class="btn btn-sm btn-secondary" type="button" data-i18n="import.parseBtn">Parse Pasted Text</button>
+          <span id="fdImportStatus" class="muted-text"></span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="fdImportModal" type="button" data-i18n="btn.cancel">Cancel</button>
+        <button id="fdConfirmImportBtn" class="btn btn-primary" type="button" disabled data-i18n="import.confirmBtn">Import Accounts</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- FULLSCREEN BLURRED LOCK POPUP OVERLAY -->
   <div id="lockOverlay" class="lock-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="lockOverlayTitle">
     <div class="lock-card">
-      <div class="lock-icon" aria-hidden="true">🔒</div>
+      <div class="lock-icon" aria-hidden="true">
+        <img src="/favicon.svg?v=19" alt="RD &amp; FD Ledger Logo" class="lock-logo-img" />
+        <span class="lock-badge-mini">🔒</span>
+      </div>
       <h2 id="lockOverlayTitle" data-i18n="lock.title">RD Ledger Locked</h2>
 
       <div id="lockSignupPane" class="hidden">
@@ -1303,11 +1573,12 @@
     </div>
   </div>
 
-  <script src="/js/rd-engine.js?v=18"></script>
-  <script src="/js/pdf-parser.js?v=18"></script>
-  <script src="/js/api-client.js?v=18"></script>
-  <script src="/js/i18n.js?v=18"></script>
-  <script src="/js/app-lock.js?v=18"></script>
-  <script src="/js/app.js?v=18"></script>
+  <script src="/js/rd-engine.js?v=19"></script>
+  <script src="/js/fd-engine.js?v=19"></script>
+  <script src="/js/pdf-parser.js?v=19"></script>
+  <script src="/js/api-client.js?v=19"></script>
+  <script src="/js/i18n.js?v=19"></script>
+  <script src="/js/app-lock.js?v=19"></script>
+  <script src="/js/app.js?v=19"></script>
 </body>
 </html>

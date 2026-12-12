@@ -10,6 +10,7 @@
   const STORAGE_KEY_PAYMENTS = "rd_tracker_payments_v1";
   const STORAGE_KEY_SETTINGS = "rd_tracker_settings_v1";
   const STORAGE_KEY_LOTS = "rd_tracker_lots_v1";
+  const STORAGE_KEY_FDS = "rd_tracker_fd_accounts_v1";
 
   class DataConnector {
     constructor() {
@@ -54,19 +55,22 @@
     async loadAll(refDateISO) {
       if (this.mode === "api") {
         const q = refDateISO ? `?ref_date=${encodeURIComponent(refDateISO)}` : "";
-        const [accRes, payRes, lotRes] = await Promise.all([
+        const [accRes, payRes, lotRes, fdRes] = await Promise.all([
           fetch(`/api/accounts${q}`),
           fetch("/api/payments"),
           fetch("/api/lots"),
+          fetch(`/api/fd${q}`),
         ]);
         if (!accRes.ok || !payRes.ok) throw new Error("Failed to load data from server.");
         const accData = await accRes.json();
         const payData = await payRes.json();
         const lotData = lotRes.ok ? await lotRes.json() : { lots: [] };
+        const fdData = fdRes.ok ? await fdRes.json() : { fd_accounts: [] };
         return {
           accounts: accData.accounts || [],
           payments: payData.payments || [],
           lots: lotData.lots || [],
+          fdAccounts: fdData.fd_accounts || [],
           settings: accData.settings || { interest_rate: global.RDEngine.DEFAULT_INTEREST_RATE },
         };
       }
@@ -75,6 +79,7 @@
         accounts: this._readLocal(STORAGE_KEY_ACCOUNTS, []),
         payments: this._readLocal(STORAGE_KEY_PAYMENTS, []),
         lots: this._readLocal(STORAGE_KEY_LOTS, []).map(({ rollback_data, ...rest }) => rest),
+        fdAccounts: this._readLocal(STORAGE_KEY_FDS, []),
         settings: this._readLocal(STORAGE_KEY_SETTINGS, {
           interest_rate: global.RDEngine.DEFAULT_INTEREST_RATE,
         }),
@@ -662,8 +667,139 @@
       return lockConfig;
     }
 
+    async upsertFdAccount(payload, refDateISO) {
+      if (this.mode === "api") {
+        const q = refDateISO ? `?ref_date=${encodeURIComponent(refDateISO)}` : "";
+        const res = await fetch(`/api/fd${q}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to save FD account.");
+        return data.fd_account;
+      }
+
+      const fds = this._readLocal(STORAGE_KEY_FDS, []);
+      const fdNo = String(payload.fd_no || "").trim();
+      const idx = fds.findIndex((f) => f.fd_no === fdNo || (payload.id && f.id === payload.id));
+      const start = global.RDEngine.parseDateFlexible(payload.start_date) || global.RDEngine.todayISO();
+      const tenure = Math.max(1, Number(payload.tenure_months) || 12);
+      const rate = Math.max(0, Math.min(25, Number(payload.interest_rate != null ? payload.interest_rate : 7.1)));
+      const principal = global.RDEngine.parseAmount(payload.principal_amount);
+      const compounding = String(payload.compounding || "quarterly").toLowerCase();
+      const payout = String(payload.payout_type || "cumulative").toLowerCase();
+      const matDate = global.RDEngine.parseDateFlexible(payload.maturity_date) || global.FDEngine.addMonthsISO(start, tenure);
+      const matAmt =
+        payload.maturity_amount && Number(payload.maturity_amount) > 0
+          ? global.RDEngine.parseAmount(payload.maturity_amount)
+          : global.FDEngine.calculateMaturityAmount(principal, rate, tenure, compounding, payout);
+      const clean = {
+        id: idx >= 0 ? fds[idx].id : Date.now() + Math.floor(Math.random() * 1000),
+        fd_no: fdNo,
+        holder_name: String(payload.holder_name || "").trim(),
+        bank_branch: String(payload.bank_branch || "").trim(),
+        principal_amount: principal,
+        interest_rate: rate,
+        compounding,
+        payout_type: payout,
+        tenure_months: tenure,
+        start_date: start,
+        maturity_date: matDate,
+        maturity_amount: matAmt,
+        nominee: String(payload.nominee || "").trim(),
+        auto_renew: Boolean(payload.auto_renew),
+        status: String(payload.status || "active").toLowerCase(),
+        notes: String(payload.notes || "").trim(),
+      };
+      if (idx >= 0) fds[idx] = clean;
+      else fds.push(clean);
+      this._writeLocal(STORAGE_KEY_FDS, fds);
+      return clean;
+    }
+
+    async importFdAccounts(records, mode = "merge", refDateISO) {
+      if (this.mode === "api") {
+        const q = refDateISO ? `?ref_date=${encodeURIComponent(refDateISO)}` : "";
+        const res = await fetch(`/api/fd/import${q}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ records, mode }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "FD import failed.");
+        return data;
+      }
+      if (mode === "replace") {
+        this._writeLocal(STORAGE_KEY_FDS, []);
+      }
+      let imported = 0;
+      const errors = [];
+      for (let i = 0; i < records.length; i++) {
+        try {
+          await this.upsertFdAccount(records[i], refDateISO);
+          imported++;
+        } catch (err) {
+          errors.push(`Row ${i + 1}: ${err.message}`);
+        }
+      }
+      return { imported, errors };
+    }
+
+    async deleteFdAccount(fdId) {
+      if (this.mode === "api") {
+        const res = await fetch(`/api/fd/${fdId}`, { method: "DELETE" });
+        if (!res.ok) throw new Error("Failed to delete FD account.");
+        return true;
+      }
+      const fds = this._readLocal(STORAGE_KEY_FDS, []).filter((f) => f.id !== fdId);
+      this._writeLocal(STORAGE_KEY_FDS, fds);
+      return true;
+    }
+
+    async renewFdAccount(fdId, { startDate, tenureMonths, interestRate, includeInterest = true } = {}, refDateISO) {
+      if (this.mode === "api") {
+        const q = refDateISO ? `?ref_date=${encodeURIComponent(refDateISO)}` : "";
+        const res = await fetch(`/api/fd/${fdId}/renew${q}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            start_date: startDate,
+            tenure_months: tenureMonths,
+            interest_rate: interestRate,
+            include_interest: includeInterest,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to renew FD account.");
+        return data.fd_account;
+      }
+      const fds = this._readLocal(STORAGE_KEY_FDS, []);
+      const cur = fds.find((f) => f.id === fdId);
+      if (!cur) throw new Error("FD account not found.");
+      const nextStart = startDate || cur.maturity_date || global.RDEngine.todayISO();
+      const nextTenure = Math.max(1, Number(tenureMonths || cur.tenure_months || 12));
+      const nextRate = interestRate != null ? Number(interestRate) : Number(cur.interest_rate || 7.1);
+      const nextPrincipal = includeInterest ? Number(cur.maturity_amount || cur.principal_amount) : Number(cur.principal_amount);
+      return this.upsertFdAccount(
+        {
+          ...cur,
+          id: fdId,
+          principal_amount: nextPrincipal,
+          interest_rate: nextRate,
+          tenure_months: nextTenure,
+          start_date: nextStart,
+          maturity_date: global.FDEngine.addMonthsISO(nextStart, nextTenure),
+          maturity_amount: 0,
+          status: "active",
+        },
+        refDateISO
+      );
+    }
+
     async clearAllLocalOrReplace() {
       await this.importAccounts([], "replace");
+      await this.importFdAccounts([], "replace");
     }
   }
 

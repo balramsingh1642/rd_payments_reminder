@@ -2,6 +2,7 @@
   "use strict";
 
   const Engine = window.RDEngine;
+  const FdEngine = window.FDEngine;
   const PdfParser = window.RDPdfParser;
   const Connector = window.RDDataConnector;
   const AppLock = window.RDAppLock;
@@ -13,6 +14,7 @@
   const DEMO_DONE_KEY = "rd_tracker_demo_done_v1";
 
   const state = {
+    activeModule: "rd",
     activeTab: "dashboard",
     maskEnabled: localStorage.getItem(MASK_PREF_KEY) !== "false",
     theme: localStorage.getItem(THEME_PREF_KEY) === "dark" ? "dark" : "light",
@@ -22,8 +24,10 @@
     rawAccounts: [],
     payments: [],
     lots: [],
+    rawFds: [],
     settings: { interest_rate: Engine.DEFAULT_INTEREST_RATE },
     distributed: null,
+    fdDistributed: null,
     // Tab filters
     pendingFilter: "all",
     pendingSearch: "",
@@ -34,11 +38,14 @@
     allStatusFilter: "all",
     allCycleFilter: "all",
     allSearch: "",
+    fdFilter: "all",
+    fdSearch: "",
     // Import buffer
     parsedImportRecords: [],
     parsedImportLabel: "Master Schedule Import",
     parsedPaidUpdates: [],
     parsedPaidLabel: "Paid Update Lot",
+    parsedFdImportRecords: [],
     inspectedLotId: null,
     // Auth & demo session state
     isDemoSession: false,
@@ -105,6 +112,7 @@
       state.refDate,
       state.settings.interest_rate
     );
+    state.fdDistributed = FdEngine ? FdEngine.distributeFds(state.rawFds, state.refDate) : null;
   }
 
   async function refreshData() {
@@ -112,6 +120,7 @@
     state.rawAccounts = data.accounts || [];
     state.payments = data.payments || [];
     state.lots = data.lots || [];
+    state.rawFds = data.fdAccounts || [];
     state.settings = data.settings || { interest_rate: Engine.DEFAULT_INTEREST_RATE };
     rebuildDistribution();
     renderAll();
@@ -238,6 +247,7 @@
     state.rawAccounts = demo;
     state.payments = [];
     state.lots = [];
+    state.rawFds = buildDemoFdRecords().map((f, idx) => ({ ...f, id: idx + 1 }));
     AppLock.hideGate();
     rebuildDistribution();
     renderAll();
@@ -249,6 +259,7 @@
     state.rawAccounts = [];
     state.payments = [];
     state.lots = [];
+    state.rawFds = [];
     rebuildDistribution();
     renderAll();
     AppLock.showSignupGate({
@@ -316,6 +327,19 @@
     lbl.textContent = state.maskEnabled ? t("ctrl.maskOn") : t("ctrl.maskOff");
   }
 
+  function switchModule(modName) {
+    state.activeModule = modName === "fd" ? "fd" : "rd";
+    const isFd = state.activeModule === "fd";
+    $("modBtnRd").classList.toggle("active", !isFd);
+    $("modBtnRd").setAttribute("aria-selected", isFd ? "false" : "true");
+    $("modBtnFd").classList.toggle("active", isFd);
+    $("modBtnFd").setAttribute("aria-selected", isFd ? "true" : "false");
+    $("module-rd").classList.toggle("hidden", isFd);
+    $("module-fd").classList.toggle("hidden", !isFd);
+    $("rdTopActions").classList.toggle("hidden", isFd);
+    $("fdTopActions").classList.toggle("hidden", !isFd);
+  }
+
   function switchTab(tabName) {
     state.activeTab = tabName;
     document.querySelectorAll(".tab-btn").forEach((b) => {
@@ -326,6 +350,96 @@
     document.querySelectorAll(".tab-panel").forEach((p) => {
       p.classList.toggle("active", p.id === `tab-${tabName}`);
     });
+  }
+
+  function fdStatusBadge(fd) {
+    switch (fd.computed_status) {
+      case "matured_due":
+        return `<span class="pill pill-danger">${esc(t("fd.badgeDue", { days: Math.abs(fd.days_to_maturity) }))}</span>`;
+      case "maturing_soon":
+        return `<span class="pill pill-warn">${esc(fd.days_to_maturity === 0 ? t("fd.badgeToday") : t("fd.badgeSoon", { days: fd.days_to_maturity }))}</span>`;
+      case "renewed":
+        return `<span class="pill pill-indigo">${esc(t("fd.badgeRenewed"))}</span>`;
+      case "closed":
+        return `<span class="pill">${esc(t("fd.badgeClosed"))}</span>`;
+      default:
+        return `<span class="pill pill-ok">${esc(t("fd.badgeActive", { days: fd.days_to_maturity }))}</span>`;
+    }
+  }
+
+  function getFilteredFds(fdDist) {
+    if (!fdDist) return [];
+    const q = state.fdSearch.trim().toLowerCase();
+    return fdDist.allFds.filter((f) => {
+      if (state.fdFilter === "closed_pool") {
+        if (f.computed_status !== "closed" && f.computed_status !== "renewed") return false;
+      } else if (state.fdFilter !== "all" && f.computed_status !== state.fdFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        f.fd_no.toLowerCase().includes(q) ||
+        f.holder_name.toLowerCase().includes(q) ||
+        (f.bank_branch || "").toLowerCase().includes(q) ||
+        (f.nominee || "").toLowerCase().includes(q)
+      );
+    });
+  }
+
+  function renderFdModule() {
+    const fdDist = state.fdDistributed;
+    if (!fdDist) return;
+    const s = fdDist.summary;
+    $("modBadgeFd").textContent = s.totalFds;
+    $("fdEmptyOnboarding").classList.toggle("hidden", s.totalFds > 0 || state.isDemoSession);
+
+    $("fdKpiTotal").textContent = s.totalFds;
+    $("fdKpiTotalSub").textContent = t("fd.kpiTotalSub", {
+      active: s.activeCount + s.maturingSoonCount + s.maturedDueCount,
+      closed: s.closedCount + s.renewedCount,
+    });
+    $("fdKpiPrincipal").textContent = Engine.formatINR(s.totalPrincipal);
+    $("fdKpiPrincipalSub").textContent = t("fd.kpiPrincipalSub", { rate: s.avgRate });
+    $("fdKpiMaturity").textContent = Engine.formatINR(s.totalMaturity);
+    $("fdKpiInterestSub").textContent = t("fd.kpiInterestSub", { interest: Engine.formatINR(s.totalInterest) });
+    $("fdKpiMaturingCount").textContent = s.maturingSoonCount + s.maturedDueCount;
+    $("fdKpiMaturingSub").textContent = t("fd.kpiMaturingSub", { value: Engine.formatINR(s.maturingValue) });
+
+    document.querySelectorAll("#fdFilterChips .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.fdFilter === state.fdFilter);
+    });
+
+    const rows = getFilteredFds(fdDist);
+    const tbody = $("fdTableBody");
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="9" class="empty-row">${esc(t("fd.emptyRow"))}</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = rows
+      .map((f) => {
+        const isClosed = f.computed_status === "closed";
+        return `
+        <tr>
+          <td class="mono-num" data-label="${esc(t("fd.thNo"))}">${esc(formatAcctNo(f.fd_no))}</td>
+          <td data-label="${esc(t("fd.thHolder"))}"><strong>${esc(f.holder_name)}</strong>${f.nominee ? `<div class="muted-text" style="font-size:11px;">Nom: ${esc(f.nominee)}</div>` : ""}</td>
+          <td data-label="${esc(t("fd.thBank"))}">${esc(f.bank_branch || "—")}</td>
+          <td class="num" data-label="${esc(t("fd.thPrincipal"))}">${Engine.formatINR(f.principal_amount)}</td>
+          <td class="mono-num" data-label="${esc(t("fd.thRateTenure"))}">${f.interest_rate}% · ${f.tenure_months}m</td>
+          <td class="mono-num" data-label="${esc(t("fd.thMaturityDate"))}">${Engine.formatDisplayDate(f.maturity_date)}</td>
+          <td class="num" data-label="${esc(t("fd.thMaturityAmt"))}"><strong>${Engine.formatINR(f.maturity_amount)}</strong><div class="muted-text" style="font-size:11px;">+${Engine.formatINR(f.expected_interest)}</div></td>
+          <td data-label="${esc(t("th.status"))}">${fdStatusBadge(f)}</td>
+          <td class="right actions-cell" data-label="${esc(t("th.actions"))}">
+            <div class="action-group">
+              ${!isClosed ? `<button class="btn btn-sm btn-primary" data-fd-renew="${f.id}" type="button">${esc(t("fd.btnRenew"))}</button>` : ""}
+              ${!isClosed ? `<button class="btn btn-sm btn-secondary" data-fd-close="${f.id}" type="button">${esc(t("fd.btnClose"))}</button>` : ""}
+              <button class="btn btn-sm btn-ghost" data-fd-edit="${f.id}" type="button">${esc(t("btn.edit"))}</button>
+              <button class="btn btn-sm btn-danger-outline" data-fd-delete="${f.id}" type="button">${esc(t("btn.del"))}</button>
+            </div>
+          </td>
+        </tr>`;
+      })
+      .join("");
   }
 
   function renderAll() {
@@ -341,6 +455,7 @@
     if (demoBanner) {
       demoBanner.classList.toggle("hidden", !(state.isDemoSession && !AppLock.isAuthenticated()));
     }
+    $("modBadgeRd").textContent = d.summary.totalAccounts;
     $("emptyOnboarding").classList.toggle("hidden", d.allAccounts.length > 0 || state.isDemoSession);
     $("tabBadgePending").textContent = d.summary.pendingCount;
     $("tabBadgeReceived").textContent = d.payments.length;
@@ -352,6 +467,7 @@
     renderPendingTab(d);
     renderReceivedTab(d);
     renderAllAccountsTab(d);
+    renderFdModule();
   }
 
   function renderLatestLotBanner() {
@@ -861,6 +977,21 @@
     ];
   }
 
+  function buildDemoFdRecords() {
+    const ref = state.refDate;
+    const addDays = (iso, d) => {
+      const [y, m, day] = iso.split("-").map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, day + d));
+      return dt.toISOString().slice(0, 10);
+    };
+    return [
+      { fd_no: "FD-2025-8801", holder_name: "Ramesh Kumar Sharma", bank_branch: "India Post TD", principal_amount: 100000, interest_rate: 7.5, compounding: "quarterly", payout_type: "cumulative", tenure_months: 12, start_date: addDays(ref, -355), maturity_date: addDays(ref, 10), nominee: "Sunita Sharma", auto_renew: true, status: "active" },
+      { fd_no: "FD-2024-4412", holder_name: "Priya Verma", bank_branch: "SBI Main Branch", principal_amount: 250000, interest_rate: 7.1, compounding: "quarterly", payout_type: "cumulative", tenure_months: 24, start_date: addDays(ref, -735), maturity_date: addDays(ref, -5), nominee: "Anil Verma", auto_renew: false, status: "active" },
+      { fd_no: "FD-2026-9104", holder_name: "Amitabh Patel", bank_branch: "HDFC Bank", principal_amount: 150000, interest_rate: 7.25, compounding: "quarterly", payout_type: "cumulative", tenure_months: 36, start_date: addDays(ref, -120), maturity_date: addDays(ref, 975), nominee: "Meera Patel", auto_renew: true, status: "active" },
+      { fd_no: "FD-2023-3309", holder_name: "Kavita Nair", bank_branch: "Post Office MIS/TD", principal_amount: 80000, interest_rate: 7.4, compounding: "quarterly", payout_type: "quarterly_payout", tenure_months: 36, start_date: addDays(ref, -1100), maturity_date: addDays(ref, -5), status: "renewed" },
+    ];
+  }
+
   async function loadDemoDataset() {
     if (AppLock.isAuthenticated()) {
       showToast(t("auth.loginRequiredToast"));
@@ -964,6 +1095,10 @@
 
   // --- Event Binding ---
   function bindEvents() {
+    // Module Switcher (RD vs FD)
+    $("modBtnRd").addEventListener("click", () => switchModule("rd"));
+    $("modBtnFd").addEventListener("click", () => switchModule("fd"));
+
     // Tabs
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
@@ -2667,8 +2802,271 @@
         settings: state.settings,
         accounts: state.rawAccounts,
         payments: state.payments,
+        fd_accounts: state.rawFds,
       };
-      downloadBlob("rd_ledger_backup.json", JSON.stringify(backup, null, 2), "application/json");
+      downloadBlob("rd_fd_ledger_backup.json", JSON.stringify(backup, null, 2), "application/json");
+    });
+
+    // --- FD Management Events ---
+    function updateFdCalcPreview(recalcMatDate = false) {
+      const principal = Number($("fdFormPrincipal").value) || 0;
+      const rate = Number($("fdFormRate").value) || 0;
+      const tenure = Math.max(1, Number($("fdFormTenure").value) || 12);
+      const start = $("fdFormStartDate").value || state.refDate;
+      const comp = $("fdFormCompounding").value;
+      const payout = $("fdFormPayout").value;
+      if (recalcMatDate || !$("fdFormMaturityDate").value) {
+        $("fdFormMaturityDate").value = FdEngine.addMonthsISO(start, tenure);
+      }
+      const calcAmt = FdEngine.calculateMaturityAmount(principal, rate, tenure, comp, payout);
+      const customAmt = Number($("fdFormMaturityAmt").value);
+      const shownAmt = customAmt > 0 ? customAmt : calcAmt;
+      const interest = Math.max(0, shownAmt - principal);
+      $("fdCalcPreviewBox").textContent = t("fd.calcPreview", {
+        date: Engine.formatDisplayDate($("fdFormMaturityDate").value),
+        amt: Engine.formatINR(shownAmt),
+        interest: Engine.formatINR(interest),
+      });
+    }
+
+    function openFdModal(fd = null) {
+      $("fdFormId").value = fd ? fd.id : "";
+      $("fdModalTitle").textContent = fd ? t("fd.modalEditTitle") : t("fd.modalAddTitle");
+      $("fdFormNo").value = fd ? fd.fd_no : "";
+      $("fdFormHolder").value = fd ? fd.holder_name : "";
+      $("fdFormBank").value = fd ? (fd.bank_branch || "") : "";
+      $("fdFormPrincipal").value = fd ? fd.principal_amount : "";
+      $("fdFormRate").value = fd ? fd.interest_rate : 7.1;
+      $("fdFormTenure").value = fd ? fd.tenure_months : 12;
+      $("fdFormStartDate").value = fd ? fd.start_date : state.refDate;
+      $("fdFormMaturityDate").value = fd ? fd.maturity_date : FdEngine.addMonthsISO(state.refDate, 12);
+      $("fdFormCompounding").value = fd ? fd.compounding : "quarterly";
+      $("fdFormPayout").value = fd ? fd.payout_type : "cumulative";
+      $("fdFormMaturityAmt").value = fd ? fd.maturity_amount : "";
+      $("fdFormStatus").value = fd ? (fd.status || "active") : "active";
+      $("fdFormNominee").value = fd ? (fd.nominee || "") : "";
+      $("fdFormAutoRenew").checked = fd ? Boolean(fd.auto_renew) : false;
+      $("fdFormNotes").value = fd ? (fd.notes || "") : "";
+      updateFdCalcPreview(false);
+      openModal("fdModal");
+    }
+
+    $("openAddFdModalBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
+      openFdModal();
+    });
+    $("fdHeroAddBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
+      openFdModal();
+    });
+
+    ["fdFormPrincipal", "fdFormRate", "fdFormCompounding", "fdFormPayout", "fdFormMaturityAmt"].forEach((id) => {
+      $(id).addEventListener("input", () => updateFdCalcPreview(false));
+    });
+    ["fdFormStartDate", "fdFormTenure"].forEach((id) => {
+      $(id).addEventListener("change", () => updateFdCalcPreview(true));
+      $(id).addEventListener("input", () => updateFdCalcPreview(true));
+    });
+
+    $("fdForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!requireAuthenticated()) return;
+      const idVal = $("fdFormId").value;
+      const payload = {
+        id: idVal ? Number(idVal) : undefined,
+        fd_no: $("fdFormNo").value.trim(),
+        holder_name: $("fdFormHolder").value.trim(),
+        bank_branch: $("fdFormBank").value.trim(),
+        principal_amount: Number($("fdFormPrincipal").value),
+        interest_rate: Number($("fdFormRate").value),
+        tenure_months: Number($("fdFormTenure").value),
+        start_date: $("fdFormStartDate").value,
+        maturity_date: $("fdFormMaturityDate").value,
+        compounding: $("fdFormCompounding").value,
+        payout_type: $("fdFormPayout").value,
+        maturity_amount: $("fdFormMaturityAmt").value ? Number($("fdFormMaturityAmt").value) : 0,
+        status: $("fdFormStatus").value,
+        nominee: $("fdFormNominee").value.trim(),
+        auto_renew: $("fdFormAutoRenew").checked,
+        notes: $("fdFormNotes").value.trim(),
+      };
+      await Connector.upsertFdAccount(payload, state.refDate);
+      await AppLock.logAudit(idVal ? "fd_updated" : "fd_created", payload.fd_no, payload.holder_name);
+      closeModal("fdModal");
+      await refreshData();
+      showToast(idVal ? t("fd.toastUpdated") : t("fd.toastAdded"));
+    });
+
+    $("fdFilterChips").addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-fd-filter]");
+      if (!chip) return;
+      state.fdFilter = chip.dataset.fdFilter;
+      renderFdModule();
+    });
+    $("fdSearch").addEventListener("input", (e) => {
+      state.fdSearch = e.target.value;
+      renderFdModule();
+    });
+
+    $("exportFdCsvBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
+      const headers = ["FD No", "Holder Name", "Bank/Branch", "Principal", "Rate %", "Tenure Months", "Start Date", "Maturity Date", "Maturity Value", "Status", "Nominee"];
+      const lines = [headers.join(",")];
+      for (const f of getFilteredFds(state.fdDistributed)) {
+        lines.push([formatAcctNo(f.fd_no), f.holder_name, f.bank_branch, f.principal_amount, f.interest_rate, f.tenure_months, f.start_date, f.maturity_date, f.maturity_amount, f.computed_status, f.nominee || ""].map(toCsvCell).join(","));
+      }
+      downloadBlob("fd_accounts.csv", lines.join("\n"), "text/csv;charset=utf-8");
+    });
+
+    function updateFdRenewPreview() {
+      const id = Number($("fdRenewId").value);
+      const fd = state.fdDistributed && state.fdDistributed.allFds.find((f) => f.id === id);
+      if (!fd) return;
+      const start = $("fdRenewStart").value || state.refDate;
+      const tenure = Math.max(1, Number($("fdRenewTenure").value) || 12);
+      const rate = Number($("fdRenewRate").value) || fd.interest_rate;
+      const incInt = $("fdRenewIncludeInterest").checked;
+      const principal = incInt ? fd.maturity_amount : fd.principal_amount;
+      const nextMatDate = FdEngine.addMonthsISO(start, tenure);
+      const nextMatAmt = FdEngine.calculateMaturityAmount(principal, rate, tenure, fd.compounding, fd.payout_type);
+      $("fdRenewPreviewBox").textContent = t("fd.renewPreview", {
+        principal: Engine.formatINR(principal),
+        date: Engine.formatDisplayDate(nextMatDate),
+        amt: Engine.formatINR(nextMatAmt),
+      });
+    }
+
+    ["fdRenewStart", "fdRenewTenure", "fdRenewRate", "fdRenewIncludeInterest"].forEach((id) => {
+      $(id).addEventListener("input", updateFdRenewPreview);
+      $(id).addEventListener("change", updateFdRenewPreview);
+    });
+
+    $("fdRenewForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!requireAuthenticated()) return;
+      const id = Number($("fdRenewId").value);
+      await Connector.renewFdAccount(
+        id,
+        {
+          startDate: $("fdRenewStart").value,
+          tenureMonths: Number($("fdRenewTenure").value),
+          interestRate: Number($("fdRenewRate").value),
+          includeInterest: $("fdRenewIncludeInterest").checked,
+        },
+        state.refDate
+      );
+      await AppLock.logAudit("fd_renewed", String(id), "FD renewed");
+      closeModal("fdRenewModal");
+      await refreshData();
+      showToast(t("fd.toastRenewed"));
+    });
+
+    $("fdTableBody").addEventListener("click", async (e) => {
+      const renewBtn = e.target.closest("[data-fd-renew]");
+      if (renewBtn) {
+        if (!requireAuthenticated()) return;
+        const fd = state.fdDistributed.allFds.find((f) => f.id === Number(renewBtn.dataset.fdRenew));
+        if (!fd) return;
+        $("fdRenewId").value = fd.id;
+        $("fdRenewSub").textContent = `${fd.holder_name} · ${formatAcctNo(fd.fd_no)}`;
+        $("fdRenewStart").value = fd.maturity_date || state.refDate;
+        $("fdRenewTenure").value = fd.tenure_months || 12;
+        $("fdRenewRate").value = fd.interest_rate || 7.1;
+        $("fdRenewIncludeInterest").checked = true;
+        updateFdRenewPreview();
+        openModal("fdRenewModal");
+        return;
+      }
+      const closeBtn = e.target.closest("[data-fd-close]");
+      if (closeBtn) {
+        if (!requireAuthenticated()) return;
+        const fd = state.fdDistributed.allFds.find((f) => f.id === Number(closeBtn.dataset.fdClose));
+        if (fd && confirm(t("fd.confirmClose", { name: fd.holder_name, no: formatAcctNo(fd.fd_no) }))) {
+          await Connector.upsertFdAccount({ ...fd, status: "closed" }, state.refDate);
+          await AppLock.logAudit("fd_closed", fd.fd_no, fd.holder_name);
+          await refreshData();
+          showToast(t("fd.toastClosed"));
+        }
+        return;
+      }
+      const editBtn = e.target.closest("[data-fd-edit]");
+      if (editBtn) {
+        if (!requireAuthenticated()) return;
+        const fd = state.fdDistributed.allFds.find((f) => f.id === Number(editBtn.dataset.fdEdit));
+        if (fd) openFdModal(fd);
+        return;
+      }
+      const delBtn = e.target.closest("[data-fd-delete]");
+      if (delBtn) {
+        if (!requireDestructivePermission()) return;
+        const fd = state.fdDistributed.allFds.find((f) => f.id === Number(delBtn.dataset.fdDelete));
+        if (fd && confirm(t("fd.confirmDelete", { name: fd.holder_name, no: formatAcctNo(fd.fd_no) }))) {
+          await Connector.deleteFdAccount(fd.id);
+          await AppLock.logAudit("fd_deleted", fd.fd_no, fd.holder_name);
+          await refreshData();
+          showToast(t("fd.toastDeleted"));
+        }
+      }
+    });
+
+    const openFdImport = () => {
+      if (!requireAuthenticated()) return;
+      state.parsedFdImportRecords = [];
+      $("fdPasteText").value = "";
+      $("fdImportStatus").textContent = "";
+      $("fdConfirmImportBtn").disabled = true;
+      openModal("fdImportModal");
+    };
+    $("openFdImportBtn").addEventListener("click", openFdImport);
+    $("fdHeroImportBtn").addEventListener("click", openFdImport);
+
+    function setFdImportPreview(text) {
+      const res = FdEngine.parseFdTextTable(text);
+      state.parsedFdImportRecords = res.records || [];
+      $("fdConfirmImportBtn").disabled = state.parsedFdImportRecords.length === 0;
+      $("fdImportStatus").textContent = state.parsedFdImportRecords.length
+        ? t("fd.importParsed", { count: state.parsedFdImportRecords.length })
+        : t("fd.importZero");
+    }
+
+    $("fdBrowseBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
+      $("fdFileInput").click();
+    });
+    $("fdFileInput").addEventListener("change", async (e) => {
+      if (!requireAuthenticated()) return;
+      const f = e.target.files[0];
+      if (f) {
+        const text = await f.text();
+        $("fdPasteText").value = text;
+        setFdImportPreview(text);
+      }
+      e.target.value = "";
+    });
+    const fdz = $("fdDropzone");
+    fdz.addEventListener("dragover", (e) => { e.preventDefault(); fdz.classList.add("dragover"); });
+    fdz.addEventListener("dragleave", () => fdz.classList.remove("dragover"));
+    fdz.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      fdz.classList.remove("dragover");
+      if (!requireAuthenticated()) return;
+      if (e.dataTransfer.files.length) {
+        const text = await e.dataTransfer.files[0].text();
+        $("fdPasteText").value = text;
+        setFdImportPreview(text);
+      }
+    });
+    $("fdParseBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
+      setFdImportPreview($("fdPasteText").value);
+    });
+    $("fdConfirmImportBtn").addEventListener("click", async () => {
+      if (!requireAuthenticated() || !state.parsedFdImportRecords.length) return;
+      const res = await Connector.importFdAccounts(state.parsedFdImportRecords, "merge", state.refDate);
+      await AppLock.logAudit("fd_import", "CSV/Text", `${res.imported} imported`);
+      closeModal("fdImportModal");
+      await refreshData();
+      showToast(t("fd.toastImported", { count: res.imported }));
     });
 
     $("clearAllDataBtn").addEventListener("click", async () => {
@@ -2717,7 +3115,10 @@
       }
     } else {
       const existing = await Connector.loadAll(state.refDate);
-      state.hasExistingData = (existing.accounts && existing.accounts.length > 0) || (existing.lots && existing.lots.length > 0);
+      state.hasExistingData =
+        (existing.accounts && existing.accounts.length > 0) ||
+        (existing.lots && existing.lots.length > 0) ||
+        (existing.fdAccounts && existing.fdAccounts.length > 0);
       AppLock.showSignupGate({ allowDemo: !state.hasExistingData && !hasCompletedDemo() });
     }
   }
