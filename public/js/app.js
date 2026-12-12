@@ -1,0 +1,2053 @@
+(function () {
+  "use strict";
+
+  const Engine = window.RDEngine;
+  const PdfParser = window.RDPdfParser;
+  const Connector = window.RDDataConnector;
+  const AppLock = window.RDAppLock;
+  const I18n = window.RDI18n;
+  const t = (key, vars) => I18n.t(key, vars);
+
+  const MASK_PREF_KEY = "rd_tracker_mask_enabled_v1";
+  const THEME_PREF_KEY = "rd_tracker_theme_v1";
+
+  const state = {
+    activeTab: "dashboard",
+    maskEnabled: localStorage.getItem(MASK_PREF_KEY) !== "false",
+    theme: localStorage.getItem(THEME_PREF_KEY) === "dark" ? "dark" : "light",
+    lang: I18n.getLang(),
+    connectionMode: "local",
+    refDate: Engine.todayISO(),
+    rawAccounts: [],
+    payments: [],
+    lots: [],
+    settings: { interest_rate: Engine.DEFAULT_INTEREST_RATE },
+    distributed: null,
+    // Tab filters
+    pendingFilter: "all",
+    pendingSearch: "",
+    selectedPendingIds: new Set(),
+    receivedView: "ledger",
+    receivedTimeliness: "all",
+    receivedSearch: "",
+    allStatusFilter: "all",
+    allCycleFilter: "all",
+    allSearch: "",
+    // Import buffer
+    parsedImportRecords: [],
+    parsedImportLabel: "Master Schedule Import",
+    parsedPaidUpdates: [],
+    parsedPaidLabel: "Paid Update Lot",
+    inspectedLotId: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function showToast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => el.classList.add("hidden"), 3200);
+  }
+
+  function formatAcctNo(accNo) {
+    return Engine.maskAccountNumber(accNo, state.maskEnabled);
+  }
+
+  function cycleBadge(cycle) {
+    if (cycle === Engine.CYCLE_FIRST_HALF) {
+      return `<span class="pill pill-blue">${esc(t("badge.cycle1"))}</span>`;
+    }
+    return `<span class="pill pill-purple">${esc(t("badge.cycle2"))}</span>`;
+  }
+
+  function statusBadge(acc) {
+    switch (acc.status) {
+      case "overdue":
+        return `<span class="pill pill-danger">${esc(t("badge.overdue", { days: acc.days_delta }))}</span>`;
+      case "pending":
+        return `<span class="pill pill-warn">${esc(acc.days_delta === 0 ? t("badge.dueToday") : t("badge.dueIn", { days: acc.days_delta }))}</span>`;
+      case "paid_on_time":
+        return `<span class="pill pill-ok">${esc(t("badge.paidOnTime"))}</span>`;
+      case "advance":
+        return `<span class="pill pill-indigo">${esc(t("badge.advance", { months: acc.advance_months }))}</span>`;
+      case "matured":
+        return `<span class="pill pill-teal">${esc(t("badge.matured"))}</span>`;
+      default:
+        return `<span class="pill">${esc(acc.status_label)}</span>`;
+    }
+  }
+
+  function timelinessBadge(tVal) {
+    if (tVal === "advance") return `<span class="pill pill-indigo">${esc(t("badge.timelyAdvance"))}</span>`;
+    if (tVal === "late") return `<span class="pill pill-warn">${esc(t("badge.timelyLate"))}</span>`;
+    return `<span class="pill pill-ok">${esc(t("badge.timelyOnTime"))}</span>`;
+  }
+
+  function rebuildDistribution() {
+    state.distributed = Engine.distributeData(
+      state.rawAccounts,
+      state.payments,
+      state.refDate,
+      state.settings.interest_rate
+    );
+  }
+
+  async function refreshData() {
+    const data = await Connector.loadAll(state.refDate);
+    state.rawAccounts = data.accounts || [];
+    state.payments = data.payments || [];
+    state.lots = data.lots || [];
+    state.settings = data.settings || { interest_rate: Engine.DEFAULT_INTEREST_RATE };
+    rebuildDistribution();
+    renderAll();
+  }
+
+  function formatLotTimestamp(iso) {
+    if (!iso) return "—";
+    try {
+      return new Date(iso).toLocaleString(I18n.getLocale(), {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      });
+    } catch (_) {
+      return iso;
+    }
+  }
+
+  function applyTheme(theme) {
+    state.theme = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", state.theme);
+    const metaTheme = $("metaThemeColor");
+    if (metaTheme) {
+      metaTheme.setAttribute("content", state.theme === "dark" ? "#0b1120" : "#0f766e");
+    }
+    try {
+      localStorage.setItem(THEME_PREF_KEY, state.theme);
+    } catch (_) {}
+    updateThemeToggleUI();
+  }
+
+  function updateThemeToggleUI() {
+    const btn = $("themeToggleBtn");
+    const icon = $("themeToggleIcon");
+    const lbl = $("themeToggleLabel");
+    if (!btn) return;
+    const isDark = state.theme === "dark";
+    btn.setAttribute("aria-pressed", isDark ? "true" : "false");
+    if (icon) icon.textContent = isDark ? "🌙" : "☀️";
+    if (lbl) lbl.textContent = isDark ? t("ctrl.themeNight") : t("ctrl.themeDay");
+  }
+
+  function updateLangSwitcherUI() {
+    const enBtn = $("langEnBtn");
+    const hiBtn = $("langHiBtn");
+    if (enBtn) enBtn.classList.toggle("active", state.lang === "en");
+    if (hiBtn) hiBtn.classList.toggle("active", state.lang === "hi");
+  }
+
+  function updateConnectionBadgeUI() {
+    const badge = $("connectionBadge");
+    if (!badge) return;
+    if (state.connectionMode === "api") {
+      badge.textContent = t("conn.sqlite");
+      badge.className = "conn-badge api";
+    } else {
+      badge.textContent = t("conn.local");
+      badge.className = "conn-badge local";
+    }
+  }
+
+  function switchLanguage(lang) {
+    state.lang = I18n.setLang(lang);
+    updateLangSwitcherUI();
+    updateConnectionBadgeUI();
+    renderAll();
+    const lotsModal = $("lotsModal");
+    if (lotsModal && !lotsModal.classList.contains("hidden")) {
+      $("lotsListBody").dispatchEvent(new CustomEvent("rerender-lots"));
+    }
+  }
+
+  function shouldShowFirstTimeSampleOptions() {
+    return !AppLock.isEnabled() && state.rawAccounts.length === 0 && state.lots.length === 0;
+  }
+
+  function updateSampleOptionsVisibility() {
+    const showSample = shouldShowFirstTimeSampleOptions();
+    const heroDemo = $("heroDemoBtn");
+    const heroSamplePdf = $("heroSamplePdfBtn");
+    const importDemo = $("importDemoActions");
+    if (heroDemo) heroDemo.classList.toggle("hidden", !showSample);
+    if (heroSamplePdf) heroSamplePdf.classList.toggle("hidden", !showSample);
+    if (importDemo) importDemo.classList.toggle("hidden", !showSample);
+  }
+
+  function updateLockButtonUI() {
+    const lbl = $("appLockBtnLabel");
+    const usersCount = $("usersCountBadge");
+    const userBadge = $("currentUserBadge");
+    if (!lbl || !AppLock) return;
+    const enabled = AppLock.isEnabled();
+    lbl.textContent = enabled ? t("ctrl.lockNow") : t("ctrl.setLock");
+    if (usersCount) usersCount.textContent = AppLock.getUsers().length;
+    if (userBadge) {
+      const curUser = AppLock.getCurrentUser();
+      if (enabled && !AppLock.locked && curUser) {
+        userBadge.textContent = t("ctrl.signedInUser", { user: curUser.displayName || curUser.userId });
+        userBadge.classList.remove("hidden");
+      } else {
+        userBadge.classList.add("hidden");
+      }
+    }
+    updateSampleOptionsVisibility();
+  }
+
+  function updateMaskToggleUI() {
+    const btn = $("maskToggleBtn");
+    const lbl = $("maskToggleLabel");
+    btn.setAttribute("aria-pressed", state.maskEnabled ? "true" : "false");
+    lbl.textContent = state.maskEnabled ? t("ctrl.maskOn") : t("ctrl.maskOff");
+  }
+
+  function switchTab(tabName) {
+    state.activeTab = tabName;
+    document.querySelectorAll(".tab-btn").forEach((b) => {
+      const isActive = b.dataset.tab === tabName;
+      b.classList.toggle("active", isActive);
+      b.setAttribute("aria-selected", isActive ? "true" : "false");
+    });
+    document.querySelectorAll(".tab-panel").forEach((p) => {
+      p.classList.toggle("active", p.id === `tab-${tabName}`);
+    });
+  }
+
+  function renderAll() {
+    updateMaskToggleUI();
+    updateThemeToggleUI();
+    updateLangSwitcherUI();
+    updateConnectionBadgeUI();
+    updateLockButtonUI();
+    const d = state.distributed;
+    if (!d) return;
+
+    $("emptyOnboarding").classList.toggle("hidden", d.allAccounts.length > 0);
+    $("tabBadgePending").textContent = d.summary.pendingCount;
+    $("tabBadgeReceived").textContent = d.payments.length;
+    $("tabBadgeAll").textContent = d.summary.totalAccounts;
+    $("lotsCountBadge").textContent = state.lots.length;
+
+    renderLatestLotBanner();
+    renderDashboard(d);
+    renderPendingTab(d);
+    renderReceivedTab(d);
+    renderAllAccountsTab(d);
+  }
+
+  function renderLatestLotBanner() {
+    const panel = $("latestLotPanel");
+    if (!panel) return;
+    if (!state.lots.length) {
+      panel.classList.add("hidden");
+      return;
+    }
+    const latest = state.lots[0];
+    const pill = $("latestLotTypePill");
+    const isPaid = latest.lot_type === "paid_update";
+    pill.textContent = isPaid ? t("lot.typePaid") : t("lot.typeMaster");
+    pill.className = `pill ${isPaid ? "pill-indigo" : "pill-blue"}`;
+    $("latestLotMeta").textContent = t("lot.latestMeta", {
+      label: latest.label,
+      time: formatLotTimestamp(latest.uploaded_at),
+      count: latest.record_count,
+      amount: Engine.formatINR(latest.total_amount),
+    });
+    panel.classList.remove("hidden");
+  }
+
+  function renderDashboard(d) {
+    const s = d.summary;
+    $("kpiTotalAccounts").textContent = s.totalAccounts;
+    $("kpiTotalSub").textContent = t("kpi.totalSub", { active: s.activeAccounts, matured: s.maturedCount });
+
+    $("kpiPendingCount").textContent = s.pendingCount;
+    $("kpiPendingSub").textContent = t("kpi.pendingSub", {
+      amount: Engine.formatINR(s.pendingAmount),
+      overdue: s.overdueCount,
+    });
+
+    $("kpiReceivedMonth").textContent = Engine.formatINR(s.totalReceivedThisMonth);
+    $("kpiReceivedSub").textContent = t("kpi.receivedSub", {
+      count: d.paymentsThisMonth.length,
+      allTime: Engine.formatINR(s.totalReceivedAll),
+    });
+
+    $("kpiClearedCount").textContent = s.paidOnTimeCount + s.advanceCount;
+    $("kpiClearedSub").textContent = t("kpi.clearedSub", { onTime: s.paidOnTimeCount, advance: s.advanceCount });
+
+    // Cycle cards
+    const c1 = s.cycles.firstHalf;
+    $("c1Total").textContent = c1.total;
+    $("c1Pending").textContent = c1.pending;
+    $("c1Overdue").textContent = c1.overdue;
+    $("c1Cleared").textContent = c1.cleared;
+    const c1Pct = c1.total > 0 ? Math.round((c1.cleared / c1.total) * 100) : 0;
+    $("c1Pct").textContent = `${c1Pct}%`;
+    $("c1Bar").style.width = `${c1Pct}%`;
+    $("c1AmtText").textContent = t("cycle.pendingAmount", {
+      pending: Engine.formatINR(c1.pendingAmount),
+      expected: Engine.formatINR(c1.expectedAmount),
+    });
+
+    const c2 = s.cycles.secondHalf;
+    $("c2Total").textContent = c2.total;
+    $("c2Pending").textContent = c2.pending;
+    $("c2Overdue").textContent = c2.overdue;
+    $("c2Cleared").textContent = c2.cleared;
+    const c2Pct = c2.total > 0 ? Math.round((c2.cleared / c2.total) * 100) : 0;
+    $("c2Pct").textContent = `${c2Pct}%`;
+    $("c2Bar").style.width = `${c2Pct}%`;
+    $("c2AmtText").textContent = t("cycle.pendingAmount", {
+      pending: Engine.formatINR(c2.pendingAmount),
+      expected: Engine.formatINR(c2.expectedAmount),
+    });
+
+    // Status buckets
+    $("totalDepositedSummary").textContent = t("status.principalHeld", { amount: Engine.formatINR(s.totalDepositedAll) });
+    $("bOverdue").textContent = s.overdueCount;
+    $("bPending").textContent = s.pendingCount - s.overdueCount;
+    $("bPaid").textContent = s.paidOnTimeCount;
+    $("bAdvance").textContent = s.advanceCount;
+    $("bMatured").textContent = s.maturedCount;
+
+    // Priority pending preview (top 6)
+    const priority = [...d.pendingAccounts]
+      .sort((a, b) => a.next_due_date.localeCompare(b.next_due_date))
+      .slice(0, 6);
+
+    const tbody = $("dashPendingBody");
+    if (!priority.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty-row">${esc(t("dash.noPending"))}</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = priority
+      .map(
+        (acc) => `
+      <tr>
+        <td data-label="${esc(t("th.accountNo"))}" class="mono-num">${esc(formatAcctNo(acc.account_no))}</td>
+        <td data-label="${esc(t("th.accountName"))}"><strong>${esc(acc.account_name)}</strong></td>
+        <td data-label="${esc(t("th.cycle"))}">${cycleBadge(acc.cycle)}</td>
+        <td data-label="${esc(t("th.denomination"))}" class="num">${Engine.formatINR(acc.denomination)}</td>
+        <td data-label="${esc(t("th.monthPaid"))}" class="mono-num">${acc.months_paid} / 60</td>
+        <td data-label="${esc(t("th.nextDueDate"))}" class="mono-num">${Engine.formatDisplayDate(acc.next_due_date)}</td>
+        <td data-label="${esc(t("th.status"))}">${statusBadge(acc)}</td>
+        <td data-label="${esc(t("th.quickAction"))}" class="right">
+          <button class="btn btn-sm btn-primary" data-pay-id="${acc.id}" type="button">${esc(t("btn.pay"))}</button>
+        </td>
+      </tr>`
+      )
+      .join("");
+  }
+
+  function getFilteredPending(d) {
+    const q = state.pendingSearch.trim().toLowerCase();
+    return d.pendingAccounts
+      .filter((acc) => {
+        if (state.pendingFilter === "overdue" && acc.status !== "overdue") return false;
+        if (state.pendingFilter === "01-15" && acc.cycle !== Engine.CYCLE_FIRST_HALF) return false;
+        if (state.pendingFilter === "16-END" && acc.cycle !== Engine.CYCLE_SECOND_HALF) return false;
+        if (q) {
+          return (
+            acc.account_name.toLowerCase().includes(q) ||
+            acc.account_no.toLowerCase().includes(q)
+          );
+        }
+        return true;
+      })
+      .sort((a, b) => a.next_due_date.localeCompare(b.next_due_date));
+  }
+
+  function renderPendingTab(d) {
+    // Sync active filter chip UI
+    document.querySelectorAll("#pendingFilterChips .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.filter === state.pendingFilter);
+    });
+
+    const rows = getFilteredPending(d);
+    const validIds = new Set(rows.map((r) => r.id));
+    for (const id of [...state.selectedPendingIds]) {
+      if (!validIds.has(id)) state.selectedPendingIds.delete(id);
+    }
+
+    const bulkBar = $("bulkBar");
+    bulkBar.classList.toggle("hidden", state.selectedPendingIds.size === 0);
+    $("bulkSelectedText").innerHTML = t("pending.selectedCount", {
+      count: `<strong id="bulkSelectedCount">${state.selectedPendingIds.size}</strong>`,
+    });
+    const allChecked = rows.length > 0 && rows.every((r) => state.selectedPendingIds.has(r.id));
+    $("pendingSelectAll").checked = allChecked;
+    const mobileSelectAll = $("pendingSelectAllMobile");
+    if (mobileSelectAll) mobileSelectAll.checked = allChecked;
+
+    const tbody = $("pendingTableBody");
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="10" class="empty-row">${esc(t("pending.empty"))}</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = rows
+      .map(
+        (acc) => `
+      <tr>
+        <td data-label="${esc(t("th.select"))}" class="check-col">
+          <input type="checkbox" class="pending-check" data-id="${acc.id}" ${state.selectedPendingIds.has(acc.id) ? "checked" : ""} />
+        </td>
+        <td data-label="${esc(t("th.accountNo"))}" class="mono-num">${esc(formatAcctNo(acc.account_no))}</td>
+        <td data-label="${esc(t("th.accountName"))}"><strong>${esc(acc.account_name)}</strong></td>
+        <td data-label="${esc(t("th.cycle"))}">${cycleBadge(acc.cycle)}</td>
+        <td data-label="${esc(t("th.denomination"))}" class="num">${Engine.formatINR(acc.denomination)}</td>
+        <td data-label="${esc(t("th.paidUpto"))}" class="mono-num">${acc.months_paid} / 60</td>
+        <td data-label="${esc(t("th.nextDueDate"))}" class="mono-num">${Engine.formatDisplayDate(acc.next_due_date)}</td>
+        <td data-label="${esc(t("th.dueOverdue"))}">${statusBadge(acc)}</td>
+        <td data-label="${esc(t("th.pendingAmt"))}" class="num"><strong>${Engine.formatINR(acc.pending_amount)}</strong> <span class="muted-text">(${acc.pending_months}m)</span></td>
+        <td data-label="${esc(t("th.action"))}" class="right">
+          <button class="btn btn-sm btn-primary" data-pay-id="${acc.id}" type="button">${esc(t("btn.markPaid"))}</button>
+        </td>
+      </tr>`
+      )
+      .join("");
+  }
+
+  function renderReceivedTab(d) {
+    const s = d.summary;
+    $("recTotalAll").textContent = Engine.formatINR(s.totalReceivedAll);
+    $("recTxnCount").textContent = t("rec.txnCount", { count: d.payments.length });
+
+    const monthInst = d.paymentsThisMonth.reduce((sum, p) => sum + Number(p.installments_paid || 1), 0);
+    $("recThisMonth").textContent = Engine.formatINR(s.totalReceivedThisMonth);
+    $("recThisMonthSub").textContent = t("rec.thisMonthSub", { count: monthInst });
+
+    $("recAdvanceTotal").textContent = Engine.formatINR(s.totalAdvanceReceived);
+    $("recAdvanceCount").textContent = t("rec.advanceCount", { count: s.advanceCount });
+
+    const isLedger = state.receivedView === "ledger";
+    $("receivedLedgerWrap").classList.toggle("hidden", !isLedger);
+    $("receivedClearedWrap").classList.toggle("hidden", isLedger);
+    $("receivedTimelinessFilter").classList.toggle("hidden", !isLedger);
+
+    document.querySelectorAll("#receivedViewSwitch .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.view === state.receivedView);
+    });
+
+    const q = state.receivedSearch.trim().toLowerCase();
+
+    if (isLedger) {
+      const filtered = d.payments.filter((p) => {
+        if (state.receivedTimeliness !== "all" && p.timeliness !== state.receivedTimeliness) return false;
+        if (q) {
+          return (
+            String(p.account_name || "").toLowerCase().includes(q) ||
+            String(p.account_no || "").toLowerCase().includes(q)
+          );
+        }
+        return true;
+      });
+
+      const tbody = $("receivedLedgerBody");
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="10" class="empty-row">${esc(t("rec.emptyLedger"))}</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered
+        .map((p) => {
+          const rangeLabel = p.from_month === p.to_month ? `M${p.to_month}` : `M${p.from_month}–M${p.to_month}`;
+          return `
+          <tr>
+            <td data-label="${esc(t("th.paymentDate"))}" class="mono-num">${Engine.formatDisplayDate(p.payment_date)}</td>
+            <td data-label="${esc(t("th.accountNo"))}" class="mono-num">${esc(formatAcctNo(p.account_no))}</td>
+            <td data-label="${esc(t("th.accountName"))}"><strong>${esc(p.account_name)}</strong></td>
+            <td data-label="${esc(t("th.cycle"))}">${cycleBadge(p.cycle)}</td>
+            <td data-label="${esc(t("th.denomination"))}" class="num">${Engine.formatINR(p.denomination)}</td>
+            <td data-label="${esc(t("th.installments"))}" class="mono-num">${p.installments_paid} (${rangeLabel}/60)</td>
+            <td data-label="${esc(t("th.amountReceived"))}" class="num"><strong>${Engine.formatINR(p.amount_paid)}</strong></td>
+            <td data-label="${esc(t("th.newNextDue"))}" class="mono-num">${Engine.formatDisplayDate(p.new_next_due_date)}</td>
+            <td data-label="${esc(t("th.timeliness"))}">${timelinessBadge(p.timeliness)}</td>
+            <td data-label="${esc(t("th.referenceNote"))}" class="muted-text mono-num">${esc(p.note || "—")}</td>
+          </tr>`;
+        })
+        .join("");
+    } else {
+      const cleared = d.clearedAccounts.filter((acc) => {
+        if (!q) return true;
+        return (
+          acc.account_name.toLowerCase().includes(q) ||
+          acc.account_no.toLowerCase().includes(q)
+        );
+      });
+
+      const tbody = $("receivedClearedBody");
+      if (!cleared.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-row">${esc(t("rec.emptyCleared"))}</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = cleared
+        .map(
+          (acc) => `
+        <tr>
+          <td data-label="${esc(t("th.accountNo"))}" class="mono-num">${esc(formatAcctNo(acc.account_no))}</td>
+          <td data-label="${esc(t("th.accountName"))}"><strong>${esc(acc.account_name)}</strong></td>
+          <td data-label="${esc(t("th.cycle"))}">${cycleBadge(acc.cycle)}</td>
+          <td data-label="${esc(t("th.denomination"))}" class="num">${Engine.formatINR(acc.denomination)}</td>
+          <td data-label="${esc(t("th.paidUpto"))}" class="mono-num">${acc.months_paid} / 60</td>
+          <td data-label="${esc(t("th.totalDeposited"))}" class="num">${Engine.formatINR(acc.total_deposited)}</td>
+          <td data-label="${esc(t("th.nextRdDueFull"))}" class="mono-num">${Engine.formatDisplayDate(acc.next_due_date)}</td>
+          <td data-label="${esc(t("th.status"))}">${statusBadge(acc)}</td>
+        </tr>`
+        )
+        .join("");
+    }
+  }
+
+  function getFilteredAllAccounts(d) {
+    const q = state.allSearch.trim().toLowerCase();
+    return d.allAccounts.filter((acc) => {
+      if (state.allStatusFilter !== "all" && acc.status !== state.allStatusFilter) return false;
+      if (state.allCycleFilter !== "all" && acc.cycle !== state.allCycleFilter) return false;
+      if (q) {
+        return (
+          acc.account_name.toLowerCase().includes(q) ||
+          acc.account_no.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }
+
+  function renderAllAccountsTab(d) {
+    document.querySelectorAll("#allStatusChips .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.status === state.allStatusFilter);
+    });
+    $("allCycleFilter").value = state.allCycleFilter;
+
+    const rows = getFilteredAllAccounts(d);
+    const tbody = $("allTableBody");
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="10" class="empty-row">${esc(t("all.empty"))}</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = rows
+      .map((acc) => {
+        const pct = Math.round((acc.months_paid / Engine.MAX_INSTALLMENTS) * 100);
+        const canPay = acc.months_paid < Engine.MAX_INSTALLMENTS;
+        return `
+        <tr>
+          <td data-label="${esc(t("th.accountNo"))}" class="mono-num">${esc(formatAcctNo(acc.account_no))}</td>
+          <td data-label="${esc(t("th.accountName"))}"><strong>${esc(acc.account_name)}</strong></td>
+          <td data-label="${esc(t("th.cycle"))}">${cycleBadge(acc.cycle)}</td>
+          <td data-label="${esc(t("th.denomination"))}" class="num">${Engine.formatINR(acc.denomination)}</td>
+          <td data-label="${esc(t("th.progress60"))}">
+            <div class="progress-cell">
+              <div class="progress-bar mini"><div class="progress-fill" style="width:${pct}%"></div></div>
+              <span class="mono-num">${acc.months_paid}/60</span>
+            </div>
+          </td>
+          <td data-label="${esc(t("th.deposited"))}" class="num">${Engine.formatINR(acc.total_deposited)}</td>
+          <td data-label="${esc(t("th.nextRdDue"))}" class="mono-num">${acc.status === "matured" ? esc(t("label.completed")) : Engine.formatDisplayDate(acc.next_due_date)}</td>
+          <td data-label="${esc(t("th.estMaturity"))}" class="num" title="${esc(t("label.estInterest", { amount: Engine.formatINR(acc.est_interest_earned) }))}">${Engine.formatINR(acc.est_maturity_value)}</td>
+          <td data-label="${esc(t("th.status"))}">${statusBadge(acc)}</td>
+          <td data-label="${esc(t("th.actions"))}" class="right">
+            <div class="action-group">
+              ${canPay ? `<button class="btn btn-sm btn-primary" data-pay-id="${acc.id}" type="button">${esc(t("btn.pay"))}</button>` : ""}
+              <button class="btn btn-sm btn-ghost" data-edit-id="${acc.id}" type="button">${esc(t("btn.edit"))}</button>
+              <button class="btn btn-sm btn-danger-outline" data-delete-id="${acc.id}" type="button">${esc(t("btn.del"))}</button>
+            </div>
+          </td>
+        </tr>`;
+      })
+      .join("");
+  }
+
+  // --- Modals ---
+  let modalZCounter = 100;
+  function openModal(id) {
+    const el = $(id);
+    if (!el) return;
+    modalZCounter += 1;
+    el.style.zIndex = String(modalZCounter);
+    el.classList.remove("hidden");
+  }
+
+  function closeModal(id) {
+    const el = $(id);
+    if (!el) return;
+    el.classList.add("hidden");
+  }
+
+  function openAccountModal(account = null) {
+    $("accountForm").reset();
+    if (account) {
+      $("accountModalTitle").textContent = t("accModal.editTitle");
+      $("accFormId").value = account.id;
+      $("accFormNo").value = account.account_no;
+      $("accFormName").value = account.account_name;
+      $("accFormDenom").value = account.denomination;
+      $("accFormMonths").value = account.months_paid;
+      $("accFormDueDate").value = account.next_due_date;
+      $("accFormCycle").value = account.cycle || "auto";
+      $("accFormNotes").value = account.notes || "";
+    } else {
+      $("accountModalTitle").textContent = t("accModal.addTitle");
+      $("accFormId").value = "";
+      $("accFormDueDate").value = Engine.cycleDueDateForMonth(
+        Number(state.refDate.slice(0, 4)),
+        Number(state.refDate.slice(5, 7)),
+        Engine.CYCLE_FIRST_HALF
+      );
+      $("accFormCycle").value = "auto";
+    }
+    openModal("accountModal");
+  }
+
+  function updatePayPreview() {
+    const id = Number($("payAccId").value);
+    const acc = state.distributed.allAccounts.find((a) => a.id === id);
+    if (!acc) return;
+
+    const maxRem = Engine.MAX_INSTALLMENTS - acc.months_paid;
+    const countInput = $("payCount");
+    countInput.max = String(maxRem);
+    const count = Math.min(maxRem, Math.max(1, Number(countInput.value) || 1));
+    const payDate = $("payDate").value || state.refDate;
+
+    const { updated, paymentRecord } = Engine.applyPayment(acc, count, payDate);
+    $("paySummaryBox").innerHTML = `
+      <div><span class="muted-text">${esc(t("payModal.amountDue"))}</span><br/><strong>${Engine.formatINR(paymentRecord.amount_paid)}</strong></div>
+      <div><span class="muted-text">${esc(t("payModal.timeliness"))}</span><br/>${timelinessBadge(paymentRecord.timeliness)}</div>
+      <div><span class="muted-text">${esc(t("payModal.monthsProgress"))}</span><br/><strong class="mono-num">${updated.months_paid} / 60</strong></div>
+      <div><span class="muted-text">${esc(t("payModal.newNextDue"))}</span><br/><strong class="mono-num">${updated.months_paid >= 60 ? esc(t("badge.matured")) : Engine.formatDisplayDate(updated.next_due_date)}</strong></div>
+    `;
+  }
+
+  function openPayModal(accountId) {
+    const acc = state.distributed.allAccounts.find((a) => a.id === accountId);
+    if (!acc) return;
+    if (acc.months_paid >= Engine.MAX_INSTALLMENTS) {
+      showToast(t("toast.alreadyMatured"));
+      return;
+    }
+    $("payAccId").value = acc.id;
+    $("payModalSub").textContent = `${acc.account_name} · ${formatAcctNo(acc.account_no)} (${Engine.formatINR(acc.denomination)}/mo)`;
+    $("payCount").value = String(Math.max(1, acc.pending_months || 1));
+    $("payDate").value = state.refDate;
+    $("payNote").value = "";
+    updatePayPreview();
+    openModal("payModal");
+  }
+
+  // --- Import Logic ---
+  function setImportPreview(res) {
+    state.parsedImportRecords = res.records || [];
+    const statusEl = $("importParseStatus");
+    const previewWrap = $("importPreviewWrap");
+    const diagWrap = $("importDiagnosticWrap");
+    const diagPre = $("importRawPreview");
+    const confirmBtn = $("confirmImportBtn");
+
+    const rawLines = res.raw_preview && res.raw_preview.length ? res.raw_preview : res.skipped_rows || [];
+    const hasDiag = rawLines.length > 0 && (!state.parsedImportRecords.length || (res.skipped_rows && res.skipped_rows.length > 0));
+    if (hasDiag) {
+      diagPre.textContent = rawLines.join("\n");
+      diagWrap.classList.remove("hidden");
+    } else {
+      diagPre.textContent = "";
+      diagWrap.classList.add("hidden");
+    }
+
+    if (!state.parsedImportRecords.length) {
+      previewWrap.classList.add("hidden");
+      confirmBtn.disabled = true;
+      const engineHint = res.extractor_used ? ` via ${res.extractor_used}` : "";
+      statusEl.textContent = t("import.zeroRows", {
+        total: res.total_rows_scanned || 0,
+        engine: engineHint,
+      });
+      return;
+    }
+
+    const engineHint = res.extractor_used ? ` [${res.extractor_used}]` : "";
+    statusEl.textContent = t("import.parsedRows", {
+      count: state.parsedImportRecords.length,
+      total: res.total_rows_scanned,
+      engine: engineHint,
+    });
+    $("importPreviewCount").textContent = t("import.rowsReady", { count: state.parsedImportRecords.length });
+    $("importPreviewBody").innerHTML = state.parsedImportRecords
+      .slice(0, 100)
+      .map(
+        (r) => `
+      <tr>
+        <td class="mono-num">${esc(formatAcctNo(r.account_no))}</td>
+        <td>${esc(r.account_name)}</td>
+        <td>${cycleBadge(r.cycle)}</td>
+        <td class="num">${Engine.formatINR(r.denomination)}</td>
+        <td class="mono-num">${r.months_paid} / 60</td>
+        <td class="mono-num">${Engine.formatDisplayDate(r.next_due_date)}</td>
+      </tr>`
+      )
+      .join("");
+    previewWrap.classList.remove("hidden");
+    confirmBtn.disabled = false;
+  }
+
+  async function handleImportFile(file) {
+    if (!file) return;
+    state.parsedImportLabel = file.name || "Master PDF Import";
+    $("importParseStatus").textContent = t("import.parsing", { name: file.name });
+    $("importDiagnosticWrap").classList.add("hidden");
+    try {
+      const head = await file.slice(0, 8).text();
+      const isPdf =
+        file.name.toLowerCase().endsWith(".pdf") ||
+        file.type === "application/pdf" ||
+        head.startsWith("%PDF");
+      if (isPdf) {
+        const res = await Connector.parsePdfFile(file);
+        setImportPreview(res);
+      } else {
+        const text = await file.text();
+        const res = await Connector.parseText(text);
+        setImportPreview(res);
+      }
+    } catch (err) {
+      $("importParseStatus").textContent = `Error: ${err.message}`;
+    }
+  }
+
+  function buildDemoRecords() {
+    const ref = state.refDate;
+    const [y, m] = ref.split("-").map(Number);
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const lastDay = new Date(y, m, 0).getDate();
+    const prevM = m === 1 ? 12 : m - 1;
+    const prevY = m === 1 ? y - 1 : y;
+    const nextM = m === 12 ? 1 : m + 1;
+    const nextY = m === 12 ? y + 1 : y;
+    const advM = ((m + 1) % 12) + 1;
+    const advY = m + 2 > 12 ? y + 1 : y;
+
+    return [
+      { account_no: "020045123456", account_name: "Ramesh Kumar Sharma", denomination: 1000, months_paid: 18, next_due_date: `${y}-${pad2(m)}-15`, cycle: "01-15" },
+      { account_no: "020045129821", account_name: "Priya Verma", denomination: 2500, months_paid: 24, next_due_date: `${y}-${pad2(m)}-${pad2(lastDay)}`, cycle: "16-END" },
+      { account_no: "020045134019", account_name: "Amitabh Patel", denomination: 1500, months_paid: 11, next_due_date: `${prevY}-${pad2(prevM)}-15`, cycle: "01-15" },
+      { account_no: "020045138211", account_name: "Meera Joshi", denomination: 3000, months_paid: 42, next_due_date: `${prevY}-${pad2(prevM)}-${pad2(new Date(prevY, prevM, 0).getDate())}`, cycle: "16-END" },
+      { account_no: "020045147704", account_name: "Sunita Devi", denomination: 2000, months_paid: 32, next_due_date: `${nextY}-${pad2(nextM)}-15`, cycle: "01-15" },
+      { account_no: "020045158832", account_name: "Vikram Singh", denomination: 5000, months_paid: 45, next_due_date: `${advY}-${pad2(advM)}-${pad2(new Date(advY, advM, 0).getDate())}`, cycle: "16-END" },
+      { account_no: "020045169910", account_name: "Kavita Nair", denomination: 1000, months_paid: 60, next_due_date: `${prevY}-${pad2(prevM)}-15`, cycle: "01-15" },
+    ];
+  }
+
+  async function loadDemoDataset() {
+    const demo = buildDemoRecords();
+    await Connector.importAccounts(demo, "merge", state.refDate);
+    await refreshData();
+    closeModal("importModal");
+    showToast(t("toast.demoLoaded", { count: demo.length }));
+  }
+
+  // --- CSV / JSON Exports ---
+  function downloadBlob(filename, content, mime) {
+    const blob = content instanceof Blob ? content : new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function toCsvCell(val) {
+    const s = String(val ?? "");
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  function exportAccountsCsv(accounts, filename) {
+    const headers = [
+      "Account No",
+      "Account Name",
+      "Cycle",
+      "Denomination",
+      "Month Paid Upto",
+      "Remaining Months",
+      "Next RD Installment Due Date",
+      "Total Deposited",
+      "Status",
+    ];
+    const lines = [headers.join(",")];
+    for (const a of accounts) {
+      lines.push(
+        [
+          formatAcctNo(a.account_no),
+          a.account_name,
+          a.cycle,
+          a.denomination,
+          a.months_paid,
+          a.remaining_months,
+          a.next_due_date,
+          a.total_deposited,
+          a.status_label,
+        ]
+          .map(toCsvCell)
+          .join(",")
+      );
+    }
+    downloadBlob(filename, lines.join("\n"), "text/csv;charset=utf-8");
+  }
+
+  function exportPaymentsCsv(payments, filename) {
+    const headers = [
+      "Payment Date",
+      "Account No",
+      "Account Name",
+      "Cycle",
+      "Denomination",
+      "Installments Paid",
+      "Amount Received",
+      "From Month",
+      "To Month",
+      "New Next Due Date",
+      "Timeliness",
+    ];
+    const lines = [headers.join(",")];
+    for (const p of payments) {
+      lines.push(
+        [
+          p.payment_date,
+          formatAcctNo(p.account_no),
+          p.account_name,
+          p.cycle,
+          p.denomination,
+          p.installments_paid,
+          p.amount_paid,
+          p.from_month,
+          p.to_month,
+          p.new_next_due_date,
+          p.timeliness,
+        ]
+          .map(toCsvCell)
+          .join(",")
+      );
+    }
+    downloadBlob(filename, lines.join("\n"), "text/csv;charset=utf-8");
+  }
+
+  // --- Event Binding ---
+  function bindEvents() {
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+
+    // Language & Theme switchers
+    $("langEnBtn").addEventListener("click", () => {
+      if (state.lang === "en") return;
+      switchLanguage("en");
+      showToast(t("toast.langSwitched"));
+    });
+    $("langHiBtn").addEventListener("click", () => {
+      if (state.lang === "hi") return;
+      switchLanguage("hi");
+      showToast(t("toast.langSwitched"));
+    });
+
+    $("themeToggleBtn").addEventListener("click", () => {
+      const next = state.theme === "dark" ? "light" : "dark";
+      applyTheme(next);
+      showToast(next === "dark" ? t("toast.themeNight") : t("toast.themeDay"));
+    });
+
+    // Mask toggle
+    $("maskToggleBtn").addEventListener("click", () => {
+      state.maskEnabled = !state.maskEnabled;
+      localStorage.setItem(MASK_PREF_KEY, String(state.maskEnabled));
+      renderAll();
+      showToast(state.maskEnabled ? t("toast.masked") : t("toast.unmasked"));
+    });
+
+    // Reference date
+    $("refDateInput").value = state.refDate;
+    $("refDateInput").addEventListener("change", (e) => {
+      state.refDate = e.target.value || Engine.todayISO();
+      rebuildDistribution();
+      renderAll();
+    });
+
+    // Dashboard jump buttons
+    document.querySelectorAll("[data-jump-pending]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.pendingFilter = btn.dataset.jumpPending;
+        switchTab("pending");
+        renderPendingTab(state.distributed);
+      });
+    });
+
+    document.querySelectorAll("[data-jump-all]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.allStatusFilter = btn.dataset.jumpAll;
+        switchTab("all");
+        renderAllAccountsTab(state.distributed);
+      });
+    });
+
+    // Pending tab filters & bulk
+    $("pendingFilterChips").addEventListener("click", (e) => {
+      const chip = e.target.closest(".chip");
+      if (!chip) return;
+      state.pendingFilter = chip.dataset.filter;
+      state.selectedPendingIds.clear();
+      renderPendingTab(state.distributed);
+    });
+
+    $("pendingSearch").addEventListener("input", (e) => {
+      state.pendingSearch = e.target.value;
+      renderPendingTab(state.distributed);
+    });
+
+    const toggleSelectAllPending = (checked) => {
+      const rows = getFilteredPending(state.distributed);
+      if (checked) {
+        rows.forEach((r) => state.selectedPendingIds.add(r.id));
+      } else {
+        state.selectedPendingIds.clear();
+      }
+      renderPendingTab(state.distributed);
+    };
+
+    $("pendingSelectAll").addEventListener("change", (e) => {
+      toggleSelectAllPending(e.target.checked);
+    });
+    if ($("pendingSelectAllMobile")) {
+      $("pendingSelectAllMobile").addEventListener("change", (e) => {
+        toggleSelectAllPending(e.target.checked);
+      });
+    }
+
+    $("pendingTableBody").addEventListener("change", (e) => {
+      const cb = e.target.closest(".pending-check");
+      if (!cb) return;
+      const id = Number(cb.dataset.id);
+      if (cb.checked) state.selectedPendingIds.add(id);
+      else state.selectedPendingIds.delete(id);
+      renderPendingTab(state.distributed);
+    });
+
+    $("bulkClearBtn").addEventListener("click", () => {
+      state.selectedPendingIds.clear();
+      renderPendingTab(state.distributed);
+    });
+
+    $("bulkPayBtn").addEventListener("click", async () => {
+      const ids = [...state.selectedPendingIds];
+      if (!ids.length) return;
+      const res = await Connector.bulkPay(ids, 1, state.refDate, "Bulk collection", state.refDate);
+      state.selectedPendingIds.clear();
+      await refreshData();
+      showToast(t("toast.bulkPaid", { count: res.processed }));
+    });
+
+    // Received tab
+    $("receivedViewSwitch").addEventListener("click", (e) => {
+      const chip = e.target.closest(".chip");
+      if (!chip) return;
+      state.receivedView = chip.dataset.view;
+      renderReceivedTab(state.distributed);
+    });
+
+    $("receivedTimelinessFilter").addEventListener("change", (e) => {
+      state.receivedTimeliness = e.target.value;
+      renderReceivedTab(state.distributed);
+    });
+
+    $("receivedSearch").addEventListener("input", (e) => {
+      state.receivedSearch = e.target.value;
+      renderReceivedTab(state.distributed);
+    });
+
+    // All Accounts tab
+    $("allStatusChips").addEventListener("click", (e) => {
+      const chip = e.target.closest(".chip");
+      if (!chip) return;
+      state.allStatusFilter = chip.dataset.status;
+      renderAllAccountsTab(state.distributed);
+    });
+
+    $("allCycleFilter").addEventListener("change", (e) => {
+      state.allCycleFilter = e.target.value;
+      renderAllAccountsTab(state.distributed);
+    });
+
+    $("allSearch").addEventListener("input", (e) => {
+      state.allSearch = e.target.value;
+      renderAllAccountsTab(state.distributed);
+    });
+
+    // Delegated Pay / Edit / Delete buttons across tables
+    document.body.addEventListener("click", async (e) => {
+      const payBtn = e.target.closest("[data-pay-id]");
+      if (payBtn) {
+        openPayModal(Number(payBtn.dataset.payId));
+        return;
+      }
+
+      const editBtn = e.target.closest("[data-edit-id]");
+      if (editBtn) {
+        const acc = state.distributed.allAccounts.find((a) => a.id === Number(editBtn.dataset.editId));
+        if (acc) openAccountModal(acc);
+        return;
+      }
+
+      const delBtn = e.target.closest("[data-delete-id]");
+      if (delBtn) {
+        const id = Number(delBtn.dataset.deleteId);
+        const acc = state.distributed.allAccounts.find((a) => a.id === id);
+        if (acc && confirm(t("confirm.deleteAccount", { name: acc.account_name, no: formatAcctNo(acc.account_no) }))) {
+          await Connector.deleteAccount(id);
+          await refreshData();
+          showToast(t("toast.accDeleted"));
+        }
+        return;
+      }
+
+      const closeBtn = e.target.closest("[data-close-modal]");
+      if (closeBtn) {
+        closeModal(closeBtn.dataset.closeModal);
+      }
+    });
+
+    // Account Add/Edit Modal
+    $("openAddModalBtn").addEventListener("click", () => openAccountModal());
+    $("accountForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const idVal = $("accFormId").value;
+      const cycleVal = $("accFormCycle").value;
+      const dueDate = $("accFormDueDate").value;
+      const payload = {
+        id: idVal ? Number(idVal) : undefined,
+        account_no: $("accFormNo").value.trim(),
+        account_name: $("accFormName").value.trim(),
+        denomination: Number($("accFormDenom").value),
+        months_paid: Number($("accFormMonths").value),
+        next_due_date: dueDate,
+        cycle: cycleVal === "auto" ? Engine.inferCycle(dueDate) : cycleVal,
+        notes: $("accFormNotes").value.trim(),
+      };
+      await Connector.upsertAccount(payload, state.refDate);
+      closeModal("accountModal");
+      await refreshData();
+      if (!$("lotsModal").classList.contains("hidden")) {
+        renderLotsList();
+        if (state.inspectedLotId) await inspectLot(state.inspectedLotId);
+      }
+      showToast(idVal ? t("toast.accUpdated") : t("toast.accAdded"));
+    });
+
+    // Pay Modal
+    $("payCount").addEventListener("input", updatePayPreview);
+    $("payDate").addEventListener("change", updatePayPreview);
+    $("payForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = Number($("payAccId").value);
+      const count = Number($("payCount").value);
+      const payDate = $("payDate").value;
+      const note = $("payNote").value;
+      await Connector.recordPayment(id, count, payDate, note, state.refDate);
+      closeModal("payModal");
+      await refreshData();
+      showToast(t("toast.payRecorded"));
+    });
+
+    // Import Modal
+    const openImport = () => {
+      state.parsedImportRecords = [];
+      $("importPreviewWrap").classList.add("hidden");
+      $("importDiagnosticWrap").classList.add("hidden");
+      $("confirmImportBtn").disabled = true;
+      $("importParseStatus").textContent = "";
+      $("pasteImportText").value = "";
+      updateSampleOptionsVisibility();
+      openModal("importModal");
+    };
+    $("copyRawToPasteBtn").addEventListener("click", async () => {
+      const rawText = $("importRawPreview").textContent || "";
+      $("pasteImportText").value = rawText;
+      const res = await Connector.parseText(rawText);
+      setImportPreview(res);
+      showToast(t("toast.rawCopied"));
+    });
+    $("openImportBtn").addEventListener("click", openImport);
+    $("heroImportBtn").addEventListener("click", openImport);
+
+    $("browseFileBtn").addEventListener("click", () => $("fileImportInput").click());
+    $("fileImportInput").addEventListener("change", (e) => {
+      handleImportFile(e.target.files[0]);
+      e.target.value = "";
+    });
+
+    const dz = $("dropzone");
+    dz.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dz.classList.add("dragover");
+    });
+    dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+      if (e.dataTransfer.files.length) handleImportFile(e.dataTransfer.files[0]);
+    });
+
+    $("parsePastedBtn").addEventListener("click", async () => {
+      state.parsedImportLabel = "Pasted Master Data";
+      const text = $("pasteImportText").value;
+      const res = await Connector.parseText(text);
+      setImportPreview(res);
+    });
+
+    $("confirmImportBtn").addEventListener("click", async () => {
+      if (!state.parsedImportRecords.length) return;
+      const mode = document.querySelector('input[name="importMode"]:checked').value;
+      const res = await Connector.importAccounts(state.parsedImportRecords, mode, state.refDate, state.parsedImportLabel);
+      closeModal("importModal");
+      await refreshData();
+      showToast(t("toast.imported", { count: res.imported }));
+    });
+
+    const dlSamplePdf = () => {
+      const blob = PdfParser.generateSamplePdfBlob(state.refDate);
+      downloadBlob("sample_rd_schedule.pdf", blob, "application/pdf");
+      showToast(t("toast.samplePdf"));
+    };
+    $("downloadSamplePdfBtn").addEventListener("click", dlSamplePdf);
+    $("heroSamplePdfBtn").addEventListener("click", dlSamplePdf);
+    $("loadDemoDataBtn").addEventListener("click", loadDemoDataset);
+    $("heroDemoBtn").addEventListener("click", loadDemoDataset);
+
+    // Paid Installments Update Modal
+    function setPaidUpdatePreview(res) {
+      state.parsedPaidUpdates = res.updates || [];
+      const statusEl = $("paidParseStatus");
+      const previewWrap = $("paidPreviewWrap");
+      const diagWrap = $("paidDiagnosticWrap");
+      const diagPre = $("paidRawPreview");
+      const confirmBtn = $("confirmPaidUpdateBtn");
+
+      const rawLines = res.raw_preview || [];
+      if (!state.parsedPaidUpdates.length && rawLines.length) {
+        diagPre.textContent = rawLines.join("\n");
+        diagWrap.classList.remove("hidden");
+      } else {
+        diagPre.textContent = "";
+        diagWrap.classList.add("hidden");
+      }
+
+      if (!state.parsedPaidUpdates.length) {
+        previewWrap.classList.add("hidden");
+        confirmBtn.disabled = true;
+        statusEl.textContent = t("paidModal.zeroRows", { total: res.total_rows_scanned || 0 });
+        return;
+      }
+
+      const accMap = new Map(state.rawAccounts.map((a) => [a.account_no, a]));
+      const dupSet = new Set(
+        state.payments.map((p) => `${p.account_no}|${p.payment_date}|${Math.round(Number(p.amount_paid || 0) * 100)}`)
+      );
+      const createMissing = $("paidCreateMissing").checked;
+      const skipDup = $("paidSkipDuplicates").checked;
+
+      let readyCount = 0;
+      const rowsHtml = state.parsedPaidUpdates
+        .slice(0, 150)
+        .map((u) => {
+          const existing = accMap.get(u.account_no);
+          const payDate = u.payment_date || state.refDate;
+          const denom = existing ? Number(existing.denomination) : Number(u.denomination || 0);
+          const count = Math.max(1, Number(u.installments_paid || 1));
+          const amt = u.total_deposit || denom * count;
+          const isDup = dupSet.has(`${u.account_no}|${payDate}|${Math.round(denom * count * 100)}`);
+
+          let matchBadge;
+          if (u.is_success === false) {
+            matchBadge = `<span class="pill pill-danger">${esc(t("paidModal.skipStatus", { status: u.status }))}</span>`;
+          } else if (skipDup && isDup) {
+            matchBadge = `<span class="pill">${esc(t("paidModal.dupSkip"))}</span>`;
+          } else if (existing) {
+            const nextMo = Math.min(60, Number(existing.months_paid) + count);
+            matchBadge = `<span class="pill pill-ok">${esc(t("paidModal.match", { from: existing.months_paid, to: nextMo }))}</span>`;
+            readyCount++;
+          } else if (createMissing) {
+            matchBadge = `<span class="pill pill-indigo">${esc(t("paidModal.createPay"))}</span>`;
+            readyCount++;
+          } else {
+            matchBadge = `<span class="pill pill-warn">${esc(t("paidModal.notInMaster"))}</span>`;
+          }
+
+          return `
+          <tr>
+            <td class="mono-num">${esc(formatAcctNo(u.account_no))}</td>
+            <td>${esc(u.account_name)}</td>
+            <td class="num">${Engine.formatINR(amt)}</td>
+            <td class="mono-num">+${count}</td>
+            <td class="mono-num">${Engine.formatDisplayDate(payDate)}</td>
+            <td class="mono-num">${esc(u.aslaas_no || "—")}</td>
+            <td>${matchBadge}</td>
+          </tr>`;
+        })
+        .join("");
+
+      const engineHint = res.extractor_used ? ` [${res.extractor_used}]` : "";
+      statusEl.textContent = t("paidModal.detected", {
+        count: state.parsedPaidUpdates.length,
+        engine: engineHint,
+      });
+      $("paidPreviewCount").textContent = t("paidModal.readyCount", {
+        ready: readyCount,
+        total: state.parsedPaidUpdates.length,
+      });
+      $("paidPreviewBody").innerHTML = rowsHtml;
+      previewWrap.classList.remove("hidden");
+      confirmBtn.disabled = state.parsedPaidUpdates.length === 0;
+    }
+
+    async function handlePaidFile(file) {
+      if (!file) return;
+      state.parsedPaidLabel = file.name || "Paid Update Lot";
+      $("paidParseStatus").textContent = t("import.parsing", { name: file.name });
+      $("paidDiagnosticWrap").classList.add("hidden");
+      try {
+        const head = await file.slice(0, 8).text();
+        const isPdf =
+          file.name.toLowerCase().endsWith(".pdf") ||
+          file.type === "application/pdf" ||
+          head.startsWith("%PDF");
+        const res = isPdf ? await Connector.parsePaidPdfFile(file) : await Connector.parsePaidText(await file.text());
+        setPaidUpdatePreview(res);
+      } catch (err) {
+        $("paidParseStatus").textContent = `Error: ${err.message}`;
+      }
+    }
+
+    const openPaidModal = () => {
+      state.parsedPaidUpdates = [];
+      $("paidPreviewWrap").classList.add("hidden");
+      $("paidDiagnosticWrap").classList.add("hidden");
+      $("confirmPaidUpdateBtn").disabled = true;
+      $("paidParseStatus").textContent = "";
+      $("paidPasteText").value = "";
+      openModal("paidUpdateModal");
+    };
+    $("openPaidUpdateBtn").addEventListener("click", openPaidModal);
+    $("pendingPaidUploadBtn").addEventListener("click", openPaidModal);
+
+    $("paidBrowseBtn").addEventListener("click", () => $("paidFileInput").click());
+    $("paidFileInput").addEventListener("change", (e) => {
+      handlePaidFile(e.target.files[0]);
+      e.target.value = "";
+    });
+
+    const pdz = $("paidDropzone");
+    pdz.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      pdz.classList.add("dragover");
+    });
+    pdz.addEventListener("dragleave", () => pdz.classList.remove("dragover"));
+    pdz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      pdz.classList.remove("dragover");
+      if (e.dataTransfer.files.length) handlePaidFile(e.dataTransfer.files[0]);
+    });
+
+    $("paidParseTextBtn").addEventListener("click", async () => {
+      state.parsedPaidLabel = "Pasted Paid Lot";
+      const res = await Connector.parsePaidText($("paidPasteText").value);
+      setPaidUpdatePreview(res);
+    });
+
+    $("paidSkipDuplicates").addEventListener("change", () => {
+      if (state.parsedPaidUpdates.length) setPaidUpdatePreview({ updates: state.parsedPaidUpdates });
+    });
+    $("paidCreateMissing").addEventListener("change", () => {
+      if (state.parsedPaidUpdates.length) setPaidUpdatePreview({ updates: state.parsedPaidUpdates });
+    });
+
+    $("confirmPaidUpdateBtn").addEventListener("click", async () => {
+      if (!state.parsedPaidUpdates.length) return;
+      const res = await Connector.applyPaidUpdates(
+        state.parsedPaidUpdates,
+        {
+          createMissing: $("paidCreateMissing").checked,
+          skipDuplicates: $("paidSkipDuplicates").checked,
+          label: state.parsedPaidLabel,
+        },
+        state.refDate
+      );
+      closeModal("paidUpdateModal");
+      await refreshData();
+      showToast(
+        t("toast.paidApplied", { applied: res.applied }) +
+          (res.skipped_duplicate ? t("toast.dupSkipped", { count: res.skipped_duplicate }) : "") +
+          (res.skipped_missing ? t("toast.notInMasterSkipped", { count: res.skipped_missing }) : "")
+      );
+    });
+
+    // Lots History & Rollback Modal
+    function renderLotsList() {
+      const tbody = $("lotsListBody");
+      if (!state.lots.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-row">${esc(t("lotsModal.empty"))}</td></tr>`;
+        $("lotInspectorWrap").classList.add("hidden");
+        return;
+      }
+      tbody.innerHTML = state.lots
+        .map((lot) => {
+          const isPaid = lot.lot_type === "paid_update";
+          const pill = isPaid
+            ? `<span class="pill pill-indigo">${esc(t("lot.typePaid"))}</span>`
+            : `<span class="pill pill-blue">${esc(t("lot.typeMaster"))}</span>`;
+          return `
+          <tr>
+            <td class="mono-num">${esc(formatLotTimestamp(lot.uploaded_at))}</td>
+            <td>${pill}</td>
+            <td><strong>${esc(lot.label)}</strong></td>
+            <td class="mono-num">${lot.record_count}</td>
+            <td class="num">${Engine.formatINR(lot.total_amount)}</td>
+            <td class="right">
+              <div class="action-group">
+                <button class="btn btn-sm btn-secondary" data-inspect-lot="${lot.id}" type="button">${esc(t("btn.checkEdit"))}</button>
+                <button class="btn btn-sm btn-danger-outline" data-delete-lot="${lot.id}" type="button">${esc(t("btn.deleteLot"))}</button>
+              </div>
+            </td>
+          </tr>`;
+        })
+        .join("");
+    }
+
+    async function inspectLot(lotId) {
+      state.inspectedLotId = lotId;
+      const lot = await Connector.getLotDetails(lotId, state.refDate);
+      const wrap = $("lotInspectorWrap");
+      const head = $("lotInspectorHead");
+      const body = $("lotInspectorBody");
+      $("lotInspectorTitle").textContent = t("lotsModal.rowsTitle", { label: lot.label, count: lot.items.length });
+      $("lotInspectorSub").textContent = formatLotTimestamp(lot.uploaded_at);
+
+      if (!lot.items.length) {
+        head.innerHTML = "";
+        body.innerHTML = `<tr><td class="empty-row">${esc(t("lotsModal.emptyItems"))}</td></tr>`;
+        wrap.classList.remove("hidden");
+        return;
+      }
+
+      if (lot.lot_type === "paid_update") {
+        head.innerHTML = `
+          <tr>
+            <th>${esc(t("th.accountNo"))}</th>
+            <th>${esc(t("th.accountName"))}</th>
+            <th>${esc(t("th.instShort"))}</th>
+            <th class="num">${esc(t("th.amount"))}</th>
+            <th>${esc(t("th.paidDate"))}</th>
+            <th>${esc(t("th.referenceNote"))}</th>
+            <th class="right">${esc(t("th.actions"))}</th>
+          </tr>`;
+        body.innerHTML = lot.items
+          .map(
+            (p) => `
+          <tr>
+            <td class="mono-num">${esc(formatAcctNo(p.account_no))}</td>
+            <td>${esc(p.account_name)}</td>
+            <td class="mono-num">${p.installments_paid} (M${p.to_month}/60)</td>
+            <td class="num">${Engine.formatINR(p.amount_paid)}</td>
+            <td class="mono-num">${Engine.formatDisplayDate(p.payment_date)}</td>
+            <td class="mono-num muted-text">${esc(p.note || "—")}</td>
+            <td class="right">
+              <div class="action-group">
+                <button class="btn btn-sm btn-ghost" data-edit-pay="${p.id}" type="button">${esc(t("btn.edit"))}</button>
+                <button class="btn btn-sm btn-danger-outline" data-revert-pay="${p.id}" type="button">${esc(t("btn.revert"))}</button>
+              </div>
+            </td>
+          </tr>`
+          )
+          .join("");
+      } else {
+        head.innerHTML = `
+          <tr>
+            <th>${esc(t("th.accountNo"))}</th>
+            <th>${esc(t("th.accountName"))}</th>
+            <th class="num">${esc(t("th.denomination"))}</th>
+            <th>${esc(t("th.paidUpto"))}</th>
+            <th>${esc(t("th.nextDueDate"))}</th>
+            <th class="right">${esc(t("th.action"))}</th>
+          </tr>`;
+        body.innerHTML = lot.items
+          .map(
+            (a) => `
+          <tr>
+            <td class="mono-num">${esc(formatAcctNo(a.account_no))}</td>
+            <td>${esc(a.account_name)}</td>
+            <td class="num">${Engine.formatINR(a.denomination)}</td>
+            <td class="mono-num">${a.months_paid} / 60</td>
+            <td class="mono-num">${Engine.formatDisplayDate(a.next_due_date)}</td>
+            <td class="right">
+              <button class="btn btn-sm btn-ghost" data-edit-id="${a.id}" type="button">${esc(t("btn.edit"))}</button>
+            </td>
+          </tr>`
+          )
+          .join("");
+      }
+      wrap.classList.remove("hidden");
+    }
+
+    async function openLotsModal(autoInspectId = null) {
+      renderLotsList();
+      $("lotInspectorWrap").classList.add("hidden");
+      openModal("lotsModal");
+      if (autoInspectId) {
+        await inspectLot(autoInspectId);
+      }
+    }
+
+    async function handleDeleteLot(lotId) {
+      const lot = state.lots.find((l) => l.id === lotId);
+      const label = lot ? lot.label : `Lot #${lotId}`;
+      if (!confirm(t("confirm.deleteLot", { label }))) return;
+      const res = await Connector.deleteLot(lotId);
+      await refreshData();
+      renderLotsList();
+      $("lotInspectorWrap").classList.add("hidden");
+      showToast(t("toast.lotDeleted", { count: res.reverted }));
+    }
+
+    $("lotsListBody").addEventListener("rerender-lots", async () => {
+      renderLotsList();
+      if (state.inspectedLotId) await inspectLot(state.inspectedLotId);
+    });
+
+    $("openLotsBtn").addEventListener("click", () => openLotsModal(state.lots[0]?.id || null));
+    $("latestLotInspectBtn").addEventListener("click", () => {
+      if (state.lots[0]) openLotsModal(state.lots[0].id);
+    });
+    $("latestLotDeleteBtn").addEventListener("click", () => {
+      if (state.lots[0]) handleDeleteLot(state.lots[0].id);
+    });
+
+    $("lotsListBody").addEventListener("click", async (e) => {
+      const inspBtn = e.target.closest("[data-inspect-lot]");
+      if (inspBtn) {
+        await inspectLot(Number(inspBtn.dataset.inspectLot));
+        return;
+      }
+      const delLotBtn = e.target.closest("[data-delete-lot]");
+      if (delLotBtn) {
+        await handleDeleteLot(Number(delLotBtn.dataset.deleteLot));
+      }
+    });
+
+    $("lotInspectorBody").addEventListener("click", async (e) => {
+      const editPayBtn = e.target.closest("[data-edit-pay]");
+      if (editPayBtn) {
+        const payId = Number(editPayBtn.dataset.editPay);
+        const pay = state.payments.find((p) => p.id === payId);
+        if (pay) {
+          $("editPayId").value = pay.id;
+          $("editPaymentSub").textContent = `${pay.account_name} · ${formatAcctNo(pay.account_no)}`;
+          $("editPayCount").value = pay.installments_paid;
+          $("editPayDate").value = pay.payment_date;
+          $("editPayNote").value = pay.note || "";
+          openModal("editPaymentModal");
+        }
+        return;
+      }
+      const revPayBtn = e.target.closest("[data-revert-pay]");
+      if (revPayBtn) {
+        const payId = Number(revPayBtn.dataset.revertPay);
+        if (!confirm(t("confirm.revertPay"))) return;
+        await Connector.revertDeletePayment(payId);
+        await refreshData();
+        renderLotsList();
+        if (state.inspectedLotId) await inspectLot(state.inspectedLotId);
+        showToast(t("toast.payReverted"));
+      }
+    });
+
+    $("editPaymentForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payId = Number($("editPayId").value);
+      await Connector.updatePayment(
+        payId,
+        {
+          installmentsCount: Number($("editPayCount").value),
+          paymentDate: $("editPayDate").value,
+          note: $("editPayNote").value,
+        },
+        state.refDate
+      );
+      closeModal("editPaymentModal");
+      await refreshData();
+      renderLotsList();
+      if (state.inspectedLotId) await inspectLot(state.inspectedLotId);
+      showToast(t("toast.payUpdated"));
+    });
+
+    // Security & App Lock (Multi-User)
+    let secBioStatus = { supported: false, ipBlocked: false, reason: "" };
+
+    function syncSecurityFormMode(rawUserId, resetInputs = false) {
+      const normId = String(rawUserId || "").trim().toLowerCase();
+      const targetUser = AppLock.getUser(normId);
+      const isExisting = Boolean(targetUser);
+      const bioSupported = secBioStatus.supported;
+      const bioRegisteredHere = targetUser ? AppLock.hasBiometric(targetUser.userId) : false;
+      const bioAnyForUser = targetUser ? AppLock.hasAnySyncedBiometric(targetUser.userId) : false;
+
+      if (resetInputs) {
+        $("secDisplayNameInput").value = targetUser ? (targetUser.displayName || "") : "";
+        $("secCurrentPasswordInput").value = "";
+        $("secPasswordInput").value = "";
+        $("secPasswordConfirm").value = "";
+        $("secRecoveryQuestion").value = targetUser ? (targetUser.recoveryQuestion || "") : "";
+        $("secRecoveryAnswer").value = "";
+      }
+
+      $("secCurrentPasswordWrap").classList.toggle("hidden", !isExisting);
+      $("secCurrentPasswordInput").required = isExisting;
+      $("secNewPasswordLabel").textContent = isExisting ? t("sec.newPwd") : t("sec.appPwd");
+      $("secPasswordInput").required = !isExisting;
+      $("secPasswordConfirm").required = !isExisting;
+      $("secSubmitBtn").textContent = isExisting
+        ? t("sec.updatePwdRec")
+        : (AppLock.isEnabled() ? t("sec.saveNewUser") : t("sec.saveEnable"));
+
+      $("secRemoveBioBtn").classList.toggle("hidden", !bioAnyForUser);
+      $("secRegisterBioBtn").textContent = bioRegisteredHere ? t("sec.reRegBio") : t("sec.addBio");
+      $("secRegisterBioBtn").disabled = !bioSupported;
+      if (!bioSupported && secBioStatus.reason) {
+        $("secRegisterBioBtn").title = secBioStatus.reason;
+      }
+
+      document.querySelectorAll("#secUsersList .user-row-item").forEach((el) => {
+        el.classList.toggle("active", el.dataset.userId === normId);
+      });
+    }
+
+    function renderSecurityUsersList(selectedUserId) {
+      const users = AppLock.getUsers();
+      const wrap = $("secUsersWrap");
+      const listEl = $("secUsersList");
+      if (!wrap || !listEl) return;
+      wrap.classList.remove("hidden");
+      if (!users.length) {
+        listEl.innerHTML = `<p class="muted-text" style="margin:2px 0;">${esc(t("sec.usersEmpty"))}</p>`;
+        return;
+      }
+      const activeId = AppLock.getCurrentUserId();
+      listEl.innerHTML = users
+        .map((u) => {
+          const fpCount = (u.webauthnCredentials || []).length;
+          const isCur = u.userId === activeId;
+          const isSel = u.userId === selectedUserId;
+          return `
+          <div class="user-row-item ${isSel ? "active" : ""}" data-user-id="${esc(u.userId)}">
+            <div class="user-row-meta">
+              <strong class="mono-num">${esc(u.userId)}</strong>
+              ${u.displayName && u.displayName !== u.userId ? `<span class="muted-text">(${esc(u.displayName)})</span>` : ""}
+              ${isCur ? `<span class="pill pill-ok">${esc(t("ctrl.signedInUser", { user: u.userId }))}</span>` : ""}
+              ${fpCount > 0 ? `<span class="pill pill-indigo">${esc(t("sec.bioCountShort", { count: fpCount }))}</span>` : ""}
+            </div>
+            <div class="action-group">
+              <button class="btn btn-sm btn-ghost" data-select-sec-user="${esc(u.userId)}" type="button">${esc(t("btn.edit"))}</button>
+              ${users.length > 1 ? `<button class="btn btn-sm btn-danger-outline" data-remove-sec-user="${esc(u.userId)}" type="button">${esc(t("btn.del"))}</button>` : ""}
+            </div>
+          </div>`;
+        })
+        .join("");
+    }
+
+    async function openSecurityModal(selectedUserId = null) {
+      await AppLock.syncFromServer({ lockIfNewlyEnabled: false });
+      const enabled = AppLock.isEnabled();
+      const users = AppLock.getUsers();
+      const bioCount = AppLock.getBiometricCount();
+      const bioAnySynced = AppLock.hasAnySyncedBiometric();
+      secBioStatus = await AppLock.getBiometricStatus();
+
+      const targetId = selectedUserId || AppLock.getCurrentUserId() || (users[0] && users[0].userId) || "admin";
+      $("secUserIdInput").value = targetId;
+      $("secValidationMsg").classList.add("hidden");
+      $("secRecoveryKeyBox").classList.add("hidden");
+
+      const ipBox = $("secIpSwitchBox");
+      if (ipBox) {
+        ipBox.classList.toggle("hidden", !secBioStatus.ipBlocked);
+        if (secBioStatus.localhostUrl) {
+          $("secLocalhostLink").href = secBioStatus.localhostUrl;
+        }
+      }
+
+      $("secDisableLockBtn").classList.toggle("hidden", !enabled);
+      renderSecurityUsersList(targetId);
+      syncSecurityFormMode(targetId, true);
+
+      const bioStateText = bioAnySynced
+        ? `<span class="pill pill-indigo">${esc(t("sec.registeredCount", { count: bioCount }))}</span>`
+        : (secBioStatus.supported ? esc(t("sec.available")) : (secBioStatus.ipBlocked ? `<span class="pill pill-warn">${esc(t("sec.needsLocalhost"))}</span>` : esc(t("sec.unavailable"))));
+
+      const lockState = enabled ? `<span class="pill pill-ok">${esc(t("sec.enabled"))}</span>` : `<span class="pill">${esc(t("sec.off"))}</span>`;
+      const userCountText = esc(t("sec.userCount", { count: users.length }));
+
+      $("securityStatusBox").innerHTML = `
+        <div>${t("sec.statusLine", { lockState, userCount: userCountText, bioState: bioStateText })}</div>
+        <div class="muted-text" style="margin-top:4px;">${t("sec.statusIdle")}</div>
+      `;
+      openModal("securityModal");
+    }
+
+    $("secUserIdInput").addEventListener("input", (e) => {
+      syncSecurityFormMode(e.target.value, false);
+    });
+
+    $("secAddNewUserBtn").addEventListener("click", () => {
+      $("secUserIdInput").value = "";
+      $("secDisplayNameInput").value = "";
+      $("secCurrentPasswordInput").value = "";
+      $("secPasswordInput").value = "";
+      $("secPasswordConfirm").value = "";
+      $("secRecoveryQuestion").value = "";
+      $("secRecoveryAnswer").value = "";
+      $("secValidationMsg").classList.add("hidden");
+      $("secRecoveryKeyBox").classList.add("hidden");
+      syncSecurityFormMode("", false);
+      $("secUserIdInput").focus();
+    });
+
+    $("secUsersList").addEventListener("click", async (e) => {
+      const selBtn = e.target.closest("[data-select-sec-user]");
+      if (selBtn) {
+        const uid = selBtn.dataset.selectSecUser;
+        $("secUserIdInput").value = uid;
+        syncSecurityFormMode(uid, true);
+        return;
+      }
+      const remBtn = e.target.closest("[data-remove-sec-user]");
+      if (remBtn) {
+        const uid = remBtn.dataset.removeSecUser;
+        if (!confirm(t("confirm.removeUser", { user: uid }))) return;
+        try {
+          await AppLock.removeUser(uid);
+          updateLockButtonUI();
+          await openSecurityModal();
+          showToast(t("toast.userRemoved", { user: uid }));
+        } catch (err) {
+          $("secValidationMsg").textContent = err.message;
+          $("secValidationMsg").classList.remove("hidden");
+        }
+      }
+    });
+
+    $("openUsersBtn").addEventListener("click", () => openSecurityModal());
+    $("appLockBtn").addEventListener("click", () => {
+      if (AppLock.isEnabled()) {
+        AppLock.lock(t("lock.reasonManual"));
+      } else {
+        openSecurityModal();
+      }
+    });
+    $("openSecurityFromSettingsBtn").addEventListener("click", () => {
+      closeModal("settingsModal");
+      openSecurityModal();
+    });
+
+    $("secCopyKeyBtn").addEventListener("click", async () => {
+      const key = $("secRecoveryKeyText").textContent;
+      if (key && navigator.clipboard) {
+        await navigator.clipboard.writeText(key);
+        showToast(t("toast.keyCopied"));
+      }
+    });
+
+    $("securityForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const targetId = $("secUserIdInput").value.trim().toLowerCase();
+      const displayName = $("secDisplayNameInput").value.trim();
+      const existingUser = AppLock.getUser(targetId);
+      const curPwd = $("secCurrentPasswordInput").value;
+      const p1 = $("secPasswordInput").value;
+      const p2 = $("secPasswordConfirm").value;
+      const recQ = $("secRecoveryQuestion").value.trim();
+      const recA = $("secRecoveryAnswer").value.trim();
+      const msgEl = $("secValidationMsg");
+      msgEl.classList.add("hidden");
+
+      try {
+        if (!targetId) throw new Error(t("err.enterUserId"));
+        let result;
+        if (existingUser) {
+          if (!curPwd) {
+            throw new Error(t("err.enterCurPwd"));
+          }
+          if (p1 || p2) {
+            if (p1.length < 4) throw new Error(t("err.newPwdLen"));
+            if (p1 !== p2) throw new Error(t("err.newPwdMismatch"));
+            result = await AppLock.changePassword(curPwd, p1, {
+              userId: targetId,
+              displayName: displayName || existingUser.displayName,
+              recoveryQuestion: recQ || null,
+              recoveryAnswer: recA || null,
+            });
+          } else {
+            const ok = await AppLock.verifyPassword(curPwd, targetId);
+            if (!ok) throw new Error(t("err.curPwdWrong"));
+            const nameChanged = displayName && displayName !== existingUser.displayName;
+            if ((!recQ || recA.length < 2) && !nameChanged) {
+              throw new Error(t("err.pwdOrRec"));
+            }
+            result = await AppLock.setPassword(curPwd, {
+              userId: targetId,
+              displayName: displayName || existingUser.displayName,
+              enableLock: true,
+              recoveryQuestion: recQ || existingUser.recoveryQuestion || null,
+              recoveryAnswer: recA.length >= 2 ? recA : null,
+              rotateRecoveryKey: false,
+            });
+          }
+        } else {
+          if (p1.length < 4) throw new Error(t("err.pwdLen"));
+          if (p1 !== p2) throw new Error(t("err.pwdMismatch"));
+          result = await AppLock.setPassword(p1, {
+            userId: targetId,
+            displayName: displayName || targetId,
+            enableLock: true,
+            recoveryQuestion: recQ || null,
+            recoveryAnswer: recA || null,
+          });
+        }
+
+        updateLockButtonUI();
+        renderSecurityUsersList(targetId);
+        syncSecurityFormMode(targetId, true);
+        if (result && result.recoveryKey) {
+          $("secRecoveryKeyText").textContent = result.recoveryKey;
+          $("secRecoveryKeyBox").classList.remove("hidden");
+          showToast(t("toast.pwdSavedCopyKey"));
+        } else {
+          closeModal("securityModal");
+          showToast(t("toast.secUpdated"));
+        }
+      } catch (err) {
+        msgEl.textContent = err.message;
+        msgEl.classList.remove("hidden");
+      }
+    });
+
+    $("secRegisterBioBtn").addEventListener("click", async () => {
+      const msgEl = $("secValidationMsg");
+      msgEl.classList.add("hidden");
+      const targetId = $("secUserIdInput").value.trim().toLowerCase();
+      const displayName = $("secDisplayNameInput").value.trim();
+      try {
+        if (!targetId) throw new Error(t("err.enterUserId"));
+        if (!AppLock.getUser(targetId)) {
+          const p1 = $("secPasswordInput").value;
+          const p2 = $("secPasswordConfirm").value;
+          if (p1.length < 4 || p1 !== p2) {
+            msgEl.textContent = t("err.bioNeedPwd");
+            msgEl.classList.remove("hidden");
+            return;
+          }
+          const recQ = $("secRecoveryQuestion").value.trim();
+          const recA = $("secRecoveryAnswer").value.trim();
+          const res = await AppLock.setPassword(p1, {
+            userId: targetId,
+            displayName: displayName || targetId,
+            enableLock: true,
+            recoveryQuestion: recQ || null,
+            recoveryAnswer: recA || null,
+          });
+          if (res && res.recoveryKey) {
+            $("secRecoveryKeyText").textContent = res.recoveryKey;
+            $("secRecoveryKeyBox").classList.remove("hidden");
+          }
+        }
+        await AppLock.registerBiometric(targetId);
+        updateLockButtonUI();
+        await openSecurityModal(targetId);
+        showToast(t("toast.bioAdded"));
+      } catch (err) {
+        msgEl.textContent = err.message;
+        msgEl.classList.remove("hidden");
+      }
+    });
+
+    $("secRemoveBioBtn").addEventListener("click", async () => {
+      const targetId = $("secUserIdInput").value.trim().toLowerCase();
+      if (!confirm(t("confirm.removeBio"))) return;
+      await AppLock.removeBiometric(targetId || null);
+      await openSecurityModal(targetId || null);
+      showToast(t("toast.bioRemoved"));
+    });
+
+    $("secDisableLockBtn").addEventListener("click", async () => {
+      if (!confirm(t("confirm.disableLock"))) return;
+      await AppLock.disableLock();
+      updateLockButtonUI();
+      closeModal("securityModal");
+      showToast(t("toast.lockDisabled"));
+    });
+
+    $("lockUnlockForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = $("lockErrorText");
+      try {
+        const user = await AppLock.unlockWithPassword(
+          $("lockPasswordInput").value,
+          $("lockUserIdInput").value
+        );
+        errEl.textContent = "";
+        showToast(t("toast.unlockedAs", { user: user.displayName || user.userId }));
+      } catch (err) {
+        errEl.textContent = err.message;
+      }
+    });
+
+    $("lockBiometricBtn").addEventListener("click", async () => {
+      const errEl = $("lockErrorText");
+      try {
+        const typedId = $("lockUserIdInput").value.trim() || null;
+        const user = await AppLock.unlockWithBiometric(typedId);
+        errEl.textContent = "";
+        showToast(t("toast.unlockedAs", { user: user.displayName || user.userId }));
+      } catch (err) {
+        errEl.textContent = err.message;
+      }
+    });
+
+    // Forgot Password inside Lock Screen Overlay
+    let forgotBioVerified = false;
+    let forgotBioUserId = "";
+
+    function refreshForgotFields(uid) {
+      const hasBio = AppLock.hasBiometric(uid || null);
+      const hasQ = AppLock.hasRecoveryQuestion(uid);
+      const hasKey = AppLock.hasRecoveryKey(uid);
+
+      $("forgotUseBioBtn").classList.toggle("hidden", !hasBio);
+      if (forgotBioVerified) {
+        $("forgotQuestionWrap").classList.add("hidden");
+        $("forgotKeyWrap").classList.add("hidden");
+        $("forgotNewPwdWrap").classList.remove("hidden");
+        $("forgotSubmitBtn").classList.remove("hidden");
+        return;
+      }
+      $("forgotQuestionWrap").classList.toggle("hidden", !hasQ);
+      if (hasQ) $("forgotQuestionLabel").textContent = AppLock.getRecoveryQuestion(uid);
+      $("forgotKeyWrap").classList.toggle("hidden", !hasKey);
+
+      const hasAnyField = hasQ || hasKey;
+      $("forgotNewPwdWrap").classList.toggle("hidden", !hasAnyField);
+      $("forgotSubmitBtn").classList.toggle("hidden", !hasAnyField);
+    }
+
+    function openForgotPane() {
+      forgotBioVerified = false;
+      forgotBioUserId = "";
+      $("lockUnlockPane").classList.add("hidden");
+      $("lockForgotPane").classList.remove("hidden");
+      $("forgotErrorText").textContent = "";
+      const uid = $("lockUserIdInput").value.trim() || AppLock.getDefaultUserIdForPrompt();
+      $("forgotUserIdInput").value = uid;
+      $("forgotAnswerInput").value = "";
+      $("forgotKeyInput").value = "";
+      $("forgotNewPassword").value = "";
+      $("forgotConfirmPassword").value = "";
+      refreshForgotFields(uid);
+    }
+
+    $("forgotUserIdInput").addEventListener("input", (e) => {
+      forgotBioVerified = false;
+      forgotBioUserId = "";
+      refreshForgotFields(e.target.value.trim());
+    });
+
+    $("lockForgotOpenBtn").addEventListener("click", openForgotPane);
+    $("forgotBackBtn").addEventListener("click", () => {
+      $("lockForgotPane").classList.add("hidden");
+      $("lockUnlockPane").classList.remove("hidden");
+      $("lockErrorText").textContent = "";
+    });
+
+    $("forgotUseBioBtn").addEventListener("click", async () => {
+      const errEl = $("forgotErrorText");
+      try {
+        const typedId = $("forgotUserIdInput").value.trim() || null;
+        const res = await AppLock.verifyBiometricAssertion(typedId);
+        forgotBioVerified = true;
+        forgotBioUserId = res.user.userId;
+        $("forgotUserIdInput").value = forgotBioUserId;
+        errEl.textContent = "";
+        refreshForgotFields(forgotBioUserId);
+        $("forgotNewPassword").focus();
+        showToast(t("toast.bioVerified"));
+      } catch (err) {
+        errEl.textContent = err.message;
+      }
+    });
+
+    $("forgotForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = $("forgotErrorText");
+      const uid = $("forgotUserIdInput").value.trim();
+      const p1 = $("forgotNewPassword").value;
+      const p2 = $("forgotConfirmPassword").value;
+      if (p1.length < 4) {
+        errEl.textContent = t("err.newPwdLen");
+        return;
+      }
+      if (p1 !== p2) {
+        errEl.textContent = t("err.pwdMismatch");
+        return;
+      }
+
+      try {
+        let res;
+        if (forgotBioVerified) {
+          res = await AppLock.setPassword(p1, {
+            userId: forgotBioUserId || uid,
+            enableLock: true,
+            rotateRecoveryKey: true,
+          });
+          AppLock.locked = false;
+          AppLock._applyLockDOM();
+        } else {
+          if (!uid) throw new Error(t("err.enterUserId"));
+          const ans = $("forgotAnswerInput").value.trim();
+          const key = $("forgotKeyInput").value.trim();
+          if (AppLock.hasRecoveryQuestion(uid) && ans) {
+            res = await AppLock.resetForgottenPassword({ userId: uid, method: "question", answer: ans, newPassword: p1 });
+          } else if (AppLock.hasRecoveryKey(uid) && key) {
+            res = await AppLock.resetForgottenPassword({ userId: uid, method: "key", recoveryKey: key, newPassword: p1 });
+          } else {
+            throw new Error(t("err.forgotNeedMethod"));
+          }
+        }
+        updateLockButtonUI();
+        if (res && res.recoveryKey) {
+          showToast(t("toast.pwdResetKey", { key: res.recoveryKey }));
+        } else {
+          showToast(t("toast.pwdResetUnlocked"));
+        }
+      } catch (err) {
+        errEl.textContent = err.message;
+      }
+    });
+
+    $("forgotEmergencyResetBtn").addEventListener("click", async () => {
+      if (!confirm(t("confirm.emergencyReset"))) {
+        return;
+      }
+      await Connector.clearAllLocalOrReplace();
+      await AppLock.disableLock();
+      updateLockButtonUI();
+      await refreshData();
+      showToast(t("toast.emergencyCleared"));
+    });
+
+    // Exports
+    $("exportPendingCsvBtn").addEventListener("click", () => {
+      exportAccountsCsv(getFilteredPending(state.distributed), "rd_pending_accounts.csv");
+    });
+    $("exportReceivedCsvBtn").addEventListener("click", () => {
+      if (state.receivedView === "ledger") {
+        exportPaymentsCsv(state.distributed.payments, "rd_received_payments.csv");
+      } else {
+        exportAccountsCsv(state.distributed.clearedAccounts, "rd_cleared_advance_accounts.csv");
+      }
+    });
+    $("exportAllCsvBtn").addEventListener("click", () => {
+      exportAccountsCsv(getFilteredAllAccounts(state.distributed), "rd_all_accounts.csv");
+    });
+
+    // Settings Modal
+    $("openSettingsBtn").addEventListener("click", () => {
+      $("settingInterestRate").value = state.settings.interest_rate;
+      $("settingThemeSelect").value = state.theme;
+      $("settingLangSelect").value = state.lang;
+      openModal("settingsModal");
+    });
+
+    $("saveSettingsBtn").addEventListener("click", async () => {
+      const rate = Number($("settingInterestRate").value);
+      const nextTheme = $("settingThemeSelect").value;
+      const nextLang = $("settingLangSelect").value;
+      state.settings = await Connector.updateSettings({ interest_rate: rate });
+      applyTheme(nextTheme);
+      if (nextLang !== state.lang) {
+        switchLanguage(nextLang);
+      }
+      closeModal("settingsModal");
+      rebuildDistribution();
+      renderAll();
+      showToast(t("toast.settingsSaved"));
+    });
+
+    $("exportJsonBackupBtn").addEventListener("click", () => {
+      const backup = {
+        exported_at: new Date().toISOString(),
+        settings: state.settings,
+        accounts: state.rawAccounts,
+        payments: state.payments,
+      };
+      downloadBlob("rd_ledger_backup.json", JSON.stringify(backup, null, 2), "application/json");
+    });
+
+    $("clearAllDataBtn").addEventListener("click", async () => {
+      if (!confirm(t("confirm.clearAll"))) return;
+      await Connector.clearAllLocalOrReplace();
+      closeModal("settingsModal");
+      await refreshData();
+      showToast(t("toast.allCleared"));
+    });
+  }
+
+  async function boot() {
+    applyTheme(state.theme);
+    I18n.setLang(state.lang);
+    updateLangSwitcherUI();
+    AppLock.setConnector(Connector);
+    AppLock.setOnStateChange(() => updateLockButtonUI());
+    AppLock.init();
+    state.connectionMode = await Connector.init();
+    updateConnectionBadgeUI();
+    await AppLock.syncFromServer({ lockIfNewlyEnabled: true, force: true });
+    updateLockButtonUI();
+    bindEvents();
+    await refreshData();
+  }
+
+  boot();
+})();
