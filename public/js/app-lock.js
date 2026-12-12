@@ -340,6 +340,10 @@
       return Boolean(this.config.enabled && this.config.users.length > 0);
     }
 
+    isAuthenticated() {
+      return this.isEnabled() && !this.locked;
+    }
+
     getUsers() {
       return this.config.users || [];
     }
@@ -473,8 +477,12 @@
         const bioBtn = document.getElementById("lockBiometricBtn");
         if (bioBtn) bioBtn.classList.toggle("hidden", !this.hasBiometric());
 
+        const signupPane = document.getElementById("lockSignupPane");
         const unlockPane = document.getElementById("lockUnlockPane");
         const forgotPane = document.getElementById("lockForgotPane");
+        const titleEl = document.getElementById("lockOverlayTitle");
+        if (titleEl) titleEl.textContent = tr("lock.title", "RD Ledger Locked");
+        if (signupPane) signupPane.classList.add("hidden");
         if (unlockPane) unlockPane.classList.remove("hidden");
         if (forgotPane) forgotPane.classList.add("hidden");
 
@@ -505,6 +513,58 @@
         overlay.classList.add("hidden");
       }
 
+      if (this._onStateChange) this._onStateChange(this.locked);
+    }
+
+    showSignupGate({ allowDemo = true, reason = "" } = {}) {
+      const shell = document.querySelector(".app-shell");
+      const overlay = document.getElementById("lockOverlay");
+      if (!overlay) return;
+      document.body.classList.add("app-locked");
+      if (shell) {
+        shell.setAttribute("aria-hidden", "true");
+        shell.inert = true;
+      }
+      overlay.classList.remove("hidden");
+
+      const titleEl = document.getElementById("lockOverlayTitle");
+      if (titleEl) titleEl.textContent = tr("signup.title", "Welcome to RD Ledger");
+
+      const signupPane = document.getElementById("lockSignupPane");
+      const unlockPane = document.getElementById("lockUnlockPane");
+      const forgotPane = document.getElementById("lockForgotPane");
+      if (signupPane) signupPane.classList.remove("hidden");
+      if (unlockPane) unlockPane.classList.add("hidden");
+      if (forgotPane) forgotPane.classList.add("hidden");
+
+      const descEl = document.getElementById("lockSignupDesc");
+      if (descEl) descEl.textContent = reason || tr("signup.desc", "Create your User ID and password to access RD Ledger and protect your data.");
+
+      const formEl = document.getElementById("lockSignupForm");
+      const recStep = document.getElementById("signupRecoveryStep");
+      const demoWrap = document.getElementById("signupDemoWrap");
+      const errEl = document.getElementById("signupErrorText");
+      if (formEl) formEl.classList.remove("hidden");
+      if (recStep) recStep.classList.add("hidden");
+      if (demoWrap) demoWrap.classList.toggle("hidden", !allowDemo);
+      if (errEl) errEl.textContent = "";
+
+      const uidEl = document.getElementById("signupUserIdInput");
+      if (uidEl && typeof uidEl.focus === "function") {
+        setTimeout(() => uidEl.focus(), 40);
+      }
+      if (this._onStateChange) this._onStateChange(this.locked);
+    }
+
+    hideGate() {
+      const shell = document.querySelector(".app-shell");
+      const overlay = document.getElementById("lockOverlay");
+      document.body.classList.remove("app-locked");
+      if (shell) {
+        shell.removeAttribute("aria-hidden");
+        shell.inert = false;
+      }
+      if (overlay) overlay.classList.add("hidden");
       if (this._onStateChange) this._onStateChange(this.locked);
     }
 

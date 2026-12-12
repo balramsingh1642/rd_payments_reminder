@@ -10,6 +10,7 @@
 
   const MASK_PREF_KEY = "rd_tracker_mask_enabled_v1";
   const THEME_PREF_KEY = "rd_tracker_theme_v1";
+  const DEMO_DONE_KEY = "rd_tracker_demo_done_v1";
 
   const state = {
     activeTab: "dashboard",
@@ -39,6 +40,9 @@
     parsedPaidUpdates: [],
     parsedPaidLabel: "Paid Update Lot",
     inspectedLotId: null,
+    // Auth & demo session state
+    isDemoSession: false,
+    hasExistingData: false,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -183,8 +187,74 @@
     }
   }
 
+  function hasCompletedDemo() {
+    try {
+      return localStorage.getItem(DEMO_DONE_KEY) === "true";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function markDemoCompleted() {
+    try {
+      localStorage.setItem(DEMO_DONE_KEY, "true");
+    } catch (_) {}
+  }
+
+  function clearDemoCompleted() {
+    try {
+      localStorage.removeItem(DEMO_DONE_KEY);
+    } catch (_) {}
+  }
+
   function shouldShowFirstTimeSampleOptions() {
-    return !AppLock.isEnabled() && state.rawAccounts.length === 0 && state.lots.length === 0;
+    return (
+      !AppLock.isEnabled() &&
+      !state.hasExistingData &&
+      !hasCompletedDemo() &&
+      state.rawAccounts.length === 0 &&
+      state.lots.length === 0
+    );
+  }
+
+  function requireAuthenticated() {
+    if (AppLock.isAuthenticated()) return true;
+    AppLock.showSignupGate({
+      allowDemo: !state.hasExistingData && !state.isDemoSession && !hasCompletedDemo(),
+      reason: t("auth.loginRequiredMsg"),
+    });
+    showToast(t("auth.loginRequiredToast"));
+    return false;
+  }
+
+  function enterDemoMode() {
+    if (AppLock.isEnabled() || state.hasExistingData || hasCompletedDemo()) {
+      AppLock.showSignupGate({ allowDemo: false, reason: t("auth.loginRequiredMsg") });
+      return;
+    }
+    markDemoCompleted();
+    state.isDemoSession = true;
+    const demo = buildDemoRecords().map((r, idx) => ({ ...r, id: idx + 1 }));
+    state.rawAccounts = demo;
+    state.payments = [];
+    state.lots = [];
+    AppLock.hideGate();
+    rebuildDistribution();
+    renderAll();
+    showToast(t("toast.demoLoaded", { count: demo.length }));
+  }
+
+  function exitDemoToLogin(reason = "") {
+    state.isDemoSession = false;
+    state.rawAccounts = [];
+    state.payments = [];
+    state.lots = [];
+    rebuildDistribution();
+    renderAll();
+    AppLock.showSignupGate({
+      allowDemo: false,
+      reason: reason || t("auth.loginRequiredMsg"),
+    });
   }
 
   function updateSampleOptionsVisibility() {
@@ -245,7 +315,11 @@
     const d = state.distributed;
     if (!d) return;
 
-    $("emptyOnboarding").classList.toggle("hidden", d.allAccounts.length > 0);
+    const demoBanner = $("demoBanner");
+    if (demoBanner) {
+      demoBanner.classList.toggle("hidden", !(state.isDemoSession && !AppLock.isAuthenticated()));
+    }
+    $("emptyOnboarding").classList.toggle("hidden", d.allAccounts.length > 0 || state.isDemoSession);
     $("tabBadgePending").textContent = d.summary.pendingCount;
     $("tabBadgeReceived").textContent = d.payments.length;
     $("tabBadgeAll").textContent = d.summary.totalAccounts;
@@ -718,6 +792,7 @@
   }
 
   async function handleImportFile(file) {
+    if (!requireAuthenticated()) return;
     if (!file) return;
     state.parsedImportLabel = file.name || "Master PDF Import";
     $("importParseStatus").textContent = t("import.parsing", { name: file.name });
@@ -765,11 +840,16 @@
   }
 
   async function loadDemoDataset() {
-    const demo = buildDemoRecords();
-    await Connector.importAccounts(demo, "merge", state.refDate);
-    await refreshData();
+    if (AppLock.isAuthenticated()) {
+      showToast(t("auth.loginRequiredToast"));
+      return;
+    }
+    if (!shouldShowFirstTimeSampleOptions()) {
+      requireAuthenticated();
+      return;
+    }
+    enterDemoMode();
     closeModal("importModal");
-    showToast(t("toast.demoLoaded", { count: demo.length }));
   }
 
   // --- CSV / JSON Exports ---
@@ -966,6 +1046,7 @@
     });
 
     $("bulkPayBtn").addEventListener("click", async () => {
+      if (!requireAuthenticated()) return;
       const ids = [...state.selectedPendingIds];
       if (!ids.length) return;
       const res = await Connector.bulkPay(ids, 1, state.refDate, "Bulk collection", state.refDate);
@@ -1014,12 +1095,14 @@
     document.body.addEventListener("click", async (e) => {
       const payBtn = e.target.closest("[data-pay-id]");
       if (payBtn) {
+        if (!requireAuthenticated()) return;
         openPayModal(Number(payBtn.dataset.payId));
         return;
       }
 
       const editBtn = e.target.closest("[data-edit-id]");
       if (editBtn) {
+        if (!requireAuthenticated()) return;
         const acc = state.distributed.allAccounts.find((a) => a.id === Number(editBtn.dataset.editId));
         if (acc) openAccountModal(acc);
         return;
@@ -1027,6 +1110,7 @@
 
       const delBtn = e.target.closest("[data-delete-id]");
       if (delBtn) {
+        if (!requireAuthenticated()) return;
         const id = Number(delBtn.dataset.deleteId);
         const acc = state.distributed.allAccounts.find((a) => a.id === id);
         if (acc && confirm(t("confirm.deleteAccount", { name: acc.account_name, no: formatAcctNo(acc.account_no) }))) {
@@ -1044,9 +1128,13 @@
     });
 
     // Account Add/Edit Modal
-    $("openAddModalBtn").addEventListener("click", () => openAccountModal());
+    $("openAddModalBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
+      openAccountModal();
+    });
     $("accountForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (!requireAuthenticated()) return;
       const idVal = $("accFormId").value;
       const cycleVal = $("accFormCycle").value;
       const dueDate = $("accFormDueDate").value;
@@ -1075,6 +1163,7 @@
     $("payDate").addEventListener("change", updatePayPreview);
     $("payForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (!requireAuthenticated()) return;
       const id = Number($("payAccId").value);
       const count = Number($("payCount").value);
       const payDate = $("payDate").value;
@@ -1087,6 +1176,7 @@
 
     // Import Modal
     const openImport = () => {
+      if (!requireAuthenticated()) return;
       state.parsedImportRecords = [];
       $("importPreviewWrap").classList.add("hidden");
       $("importDiagnosticWrap").classList.add("hidden");
@@ -1106,7 +1196,10 @@
     $("openImportBtn").addEventListener("click", openImport);
     $("heroImportBtn").addEventListener("click", openImport);
 
-    $("browseFileBtn").addEventListener("click", () => $("fileImportInput").click());
+    $("browseFileBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
+      $("fileImportInput").click();
+    });
     $("fileImportInput").addEventListener("change", (e) => {
       handleImportFile(e.target.files[0]);
       e.target.value = "";
@@ -1125,6 +1218,7 @@
     });
 
     $("parsePastedBtn").addEventListener("click", async () => {
+      if (!requireAuthenticated()) return;
       state.parsedImportLabel = "Pasted Master Data";
       const text = $("pasteImportText").value;
       const res = await Connector.parseText(text);
@@ -1132,6 +1226,7 @@
     });
 
     $("confirmImportBtn").addEventListener("click", async () => {
+      if (!requireAuthenticated()) return;
       if (!state.parsedImportRecords.length) return;
       const mode = document.querySelector('input[name="importMode"]:checked').value;
       const res = await Connector.importAccounts(state.parsedImportRecords, mode, state.refDate, state.parsedImportLabel);
@@ -1237,6 +1332,7 @@
     }
 
     async function handlePaidFile(file) {
+      if (!requireAuthenticated()) return;
       if (!file) return;
       state.parsedPaidLabel = file.name || "Paid Update Lot";
       $("paidParseStatus").textContent = t("import.parsing", { name: file.name });
@@ -1255,6 +1351,7 @@
     }
 
     const openPaidModal = () => {
+      if (!requireAuthenticated()) return;
       state.parsedPaidUpdates = [];
       $("paidPreviewWrap").classList.add("hidden");
       $("paidDiagnosticWrap").classList.add("hidden");
@@ -1266,7 +1363,10 @@
     $("openPaidUpdateBtn").addEventListener("click", openPaidModal);
     $("pendingPaidUploadBtn").addEventListener("click", openPaidModal);
 
-    $("paidBrowseBtn").addEventListener("click", () => $("paidFileInput").click());
+    $("paidBrowseBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
+      $("paidFileInput").click();
+    });
     $("paidFileInput").addEventListener("change", (e) => {
       handlePaidFile(e.target.files[0]);
       e.target.value = "";
@@ -1285,6 +1385,7 @@
     });
 
     $("paidParseTextBtn").addEventListener("click", async () => {
+      if (!requireAuthenticated()) return;
       state.parsedPaidLabel = "Pasted Paid Lot";
       const res = await Connector.parsePaidText($("paidPasteText").value);
       setPaidUpdatePreview(res);
@@ -1298,6 +1399,7 @@
     });
 
     $("confirmPaidUpdateBtn").addEventListener("click", async () => {
+      if (!requireAuthenticated()) return;
       if (!state.parsedPaidUpdates.length) return;
       const res = await Connector.applyPaidUpdates(
         state.parsedPaidUpdates,
@@ -1449,11 +1551,16 @@
       if (state.inspectedLotId) await inspectLot(state.inspectedLotId);
     });
 
-    $("openLotsBtn").addEventListener("click", () => openLotsModal(state.lots[0]?.id || null));
+    $("openLotsBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
+      openLotsModal(state.lots[0]?.id || null);
+    });
     $("latestLotInspectBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
       if (state.lots[0]) openLotsModal(state.lots[0].id);
     });
     $("latestLotDeleteBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
       if (state.lots[0]) handleDeleteLot(state.lots[0].id);
     });
 
@@ -1670,12 +1777,18 @@
       }
     });
 
-    $("openUsersBtn").addEventListener("click", () => openSecurityModal());
+    $("openUsersBtn").addEventListener("click", () => {
+      if (!AppLock.isAuthenticated()) {
+        AppLock.showSignupGate({ allowDemo: false, reason: t("auth.loginRequiredMsg") });
+        return;
+      }
+      openSecurityModal();
+    });
     $("appLockBtn").addEventListener("click", () => {
       if (AppLock.isEnabled()) {
         AppLock.lock(t("lock.reasonManual"));
       } else {
-        openSecurityModal();
+        AppLock.showSignupGate({ allowDemo: false, reason: t("auth.loginRequiredMsg") });
       }
     });
     $("openSecurityFromSettingsBtn").addEventListener("click", () => {
@@ -1818,6 +1931,77 @@
       updateLockButtonUI();
       closeModal("securityModal");
       showToast(t("toast.lockDisabled"));
+      state.hasExistingData = state.rawAccounts.length > 0 || state.lots.length > 0;
+      AppLock.showSignupGate({ allowDemo: !state.hasExistingData && !hasCompletedDemo() });
+    });
+
+    // First-time Sign Up & Demo Mode controls
+    $("demoDownloadPdfBtn").addEventListener("click", dlSamplePdf);
+    $("demoExitBtn").addEventListener("click", () => {
+      exitDemoToLogin(t("auth.loginRequiredMsg"));
+    });
+    $("demoSignInBtn").addEventListener("click", () => {
+      AppLock.showSignupGate({ allowDemo: false, reason: t("auth.loginRequiredMsg") });
+    });
+    $("lockTryDemoBtn").addEventListener("click", () => {
+      enterDemoMode();
+    });
+
+    $("signupCopyKeyBtn").addEventListener("click", async () => {
+      const key = $("signupRecoveryKeyText").textContent;
+      if (key && navigator.clipboard) {
+        await navigator.clipboard.writeText(key);
+        showToast(t("toast.keyCopied"));
+      }
+    });
+
+    $("signupContinueBtn").addEventListener("click", async () => {
+      state.isDemoSession = false;
+      AppLock.hideGate();
+      await refreshData();
+      updateLockButtonUI();
+    });
+
+    $("lockSignupForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = $("signupErrorText");
+      errEl.textContent = "";
+      const uid = $("signupUserIdInput").value.trim().toLowerCase();
+      const displayName = $("signupDisplayNameInput").value.trim();
+      const p1 = $("signupPasswordInput").value;
+      const p2 = $("signupConfirmInput").value;
+      const recQ = $("signupRecQuestionInput").value.trim();
+      const recA = $("signupRecAnswerInput").value.trim();
+
+      try {
+        if (!uid) throw new Error(t("err.enterUserId"));
+        if (p1.length < 4) throw new Error(t("err.pwdLen"));
+        if (p1 !== p2) throw new Error(t("err.pwdMismatch"));
+        const res = await AppLock.setPassword(p1, {
+          userId: uid,
+          displayName: displayName || uid,
+          enableLock: true,
+          recoveryQuestion: recQ || null,
+          recoveryAnswer: recA || null,
+          rotateRecoveryKey: true,
+        });
+        AppLock.locked = false;
+        state.isDemoSession = false;
+        updateLockButtonUI();
+        if (res && res.recoveryKey) {
+          $("signupRecoveryKeyText").textContent = res.recoveryKey;
+          $("lockSignupForm").classList.add("hidden");
+          $("signupDemoWrap").classList.add("hidden");
+          $("signupRecoveryStep").classList.remove("hidden");
+          showToast(t("toast.pwdSavedCopyKey"));
+        } else {
+          AppLock.hideGate();
+          await refreshData();
+          showToast(t("toast.unlockedAs", { user: displayName || uid }));
+        }
+      } catch (err) {
+        errEl.textContent = err.message;
+      }
     });
 
     $("lockUnlockForm").addEventListener("submit", async (e) => {
@@ -1972,16 +2156,22 @@
       }
       await Connector.clearAllLocalOrReplace();
       await AppLock.disableLock();
+      clearDemoCompleted();
+      state.hasExistingData = false;
+      state.isDemoSession = false;
       updateLockButtonUI();
       await refreshData();
+      AppLock.showSignupGate({ allowDemo: true });
       showToast(t("toast.emergencyCleared"));
     });
 
     // Exports
     $("exportPendingCsvBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
       exportAccountsCsv(getFilteredPending(state.distributed), "rd_pending_accounts.csv");
     });
     $("exportReceivedCsvBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
       if (state.receivedView === "ledger") {
         exportPaymentsCsv(state.distributed.payments, "rd_received_payments.csv");
       } else {
@@ -1989,11 +2179,13 @@
       }
     });
     $("exportAllCsvBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
       exportAccountsCsv(getFilteredAllAccounts(state.distributed), "rd_all_accounts.csv");
     });
 
     // Settings Modal
     $("openSettingsBtn").addEventListener("click", () => {
+      if (!requireAuthenticated()) return;
       $("settingInterestRate").value = state.settings.interest_rate;
       $("settingThemeSelect").value = state.theme;
       $("settingLangSelect").value = state.lang;
@@ -2038,15 +2230,36 @@
     applyTheme(state.theme);
     I18n.setLang(state.lang);
     updateLangSwitcherUI();
+
+    let dataLoadedOnce = false;
     AppLock.setConnector(Connector);
-    AppLock.setOnStateChange(() => updateLockButtonUI());
+    AppLock.setOnStateChange(async (isLocked) => {
+      updateLockButtonUI();
+      if (!isLocked && AppLock.isAuthenticated() && !dataLoadedOnce) {
+        dataLoadedOnce = true;
+        state.isDemoSession = false;
+        await refreshData();
+      }
+    });
+
     AppLock.init();
     state.connectionMode = await Connector.init();
     updateConnectionBadgeUI();
     await AppLock.syncFromServer({ lockIfNewlyEnabled: true, force: true });
     updateLockButtonUI();
     bindEvents();
-    await refreshData();
+
+    if (AppLock.isEnabled()) {
+      // Data will load automatically once the user unlocks
+      if (!AppLock.locked) {
+        dataLoadedOnce = true;
+        await refreshData();
+      }
+    } else {
+      const existing = await Connector.loadAll(state.refDate);
+      state.hasExistingData = (existing.accounts && existing.accounts.length > 0) || (existing.lots && existing.lots.length > 0);
+      AppLock.showSignupGate({ allowDemo: !state.hasExistingData && !hasCompletedDemo() });
+    }
   }
 
   boot();

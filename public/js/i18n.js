@@ -447,6 +447,18 @@
       "err.cannotRemoveLastUser": "Cannot remove the only user. Use Disable App Lock instead.",
       "err.noBioForUser": "Fingerprint / Touch ID is not registered for this User ID.",
       "err.noBio": "Fingerprint / Touch ID is not configured.",
+
+      "demo.bannerTitle": "Demo Preview Mode (Read-Only)",
+      "demo.bannerDesc": "Sample accounts loaded for first-time preview. Login or create an account to enjoy full services (upload PDFs, add accounts & manage payments).",
+      "demo.signInBtn": "Login / Create Account",
+      "demo.exitBtn": "Finish Demo",
+      "signup.title": "Welcome to RD Ledger",
+      "signup.desc": "Create your User ID and password (or login) to enjoy full services and protect your RD data.",
+      "signup.submitBtn": "Create Account & Sign In",
+      "signup.continueBtn": "Continue to RD Ledger",
+      "signup.tryDemoBtn": "Try Sample Demo (First Time Only)",
+      "auth.loginRequiredMsg": "Please login or create an account to enjoy full services — upload PDFs, add accounts, and save real RD data.",
+      "auth.loginRequiredToast": "Please login or create an account to enjoy full services.",
     },
 
     hi: {
@@ -886,6 +898,18 @@
       "err.cannotRemoveLastUser": "एकमात्र यूज़र को नहीं हटाया जा सकता। इसके बजाय ऐप लॉक बंद करें।",
       "err.noBioForUser": "इस यूज़र आईडी के लिए फिंगरप्रिंट / Touch ID पंजीकृत नहीं है।",
       "err.noBio": "फिंगरप्रिंट / Touch ID कॉन्फ़िगर नहीं है।",
+
+      "demo.bannerTitle": "डेमो पूर्वावलोकन मोड (केवल देखने के लिए)",
+      "demo.bannerDesc": "पहली बार देखने के लिए नमूना खाते लोड किए गए हैं। सभी सेवाओं (PDF अपलोड, खाते जोड़ने और भुगतान प्रबंधन) का लाभ उठाने के लिए लॉगिन करें या खाता बनाएँ।",
+      "demo.signInBtn": "लॉगिन / खाता बनाएँ",
+      "demo.exitBtn": "डेमो समाप्त करें",
+      "signup.title": "आरडी खाता बही में आपका स्वागत है",
+      "signup.desc": "सभी सेवाओं का लाभ उठाने और अपना डेटा सुरक्षित रखने के लिए अपनी यूज़र आईडी और पासवर्ड बनाएँ।",
+      "signup.submitBtn": "खाता बनाएँ और लॉगिन करें",
+      "signup.continueBtn": "आरडी खाता बही खोलें",
+      "signup.tryDemoBtn": "नमूना डेमो देखें (केवल पहली बार)",
+      "auth.loginRequiredMsg": "सभी सेवाओं का लाभ उठाने के लिए कृपया लॉगिन करें या खाता बनाएँ — PDF अपलोड करने और वास्तविक RD डेटा सहेजने के लिए लॉगिन आवश्यक है।",
+      "auth.loginRequiredToast": "सभी सेवाओं के लिए कृपया पहले लॉगिन करें या खाता बनाएँ।",
     },
   };
 
