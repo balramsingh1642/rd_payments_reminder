@@ -1307,6 +1307,58 @@ body.app-locked .modal-backdrop {
   font-size: 19px;
 }
 
+.auth-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  padding: 4px;
+  margin: 12px 0 6px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.auth-tab-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 12px;
+  border-radius: calc(var(--radius) - 3px);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.auth-tab-btn:hover {
+  color: var(--ink);
+}
+
+.auth-tab-btn.active {
+  background: var(--primary);
+  color: var(--ink-inverse);
+  box-shadow: var(--shadow);
+}
+
+.admin-workspace {
+  padding: 20px;
+}
+
+.admin-workspace .panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.admin-workspace .panel-header h2 {
+  margin: 0 0 4px;
+  font-size: 19px;
+}
+
 .lock-form {
   display: flex;
   flex-direction: column;

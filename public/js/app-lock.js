@@ -246,6 +246,7 @@
     const mins = Number(cfg.inactivityMinutes);
     cfg.inactivityMinutes = Number.isFinite(mins) && mins >= 0 ? mins : 3;
     cfg.restrictDestructiveToAdmin = cfg.restrictDestructiveToAdmin !== false;
+    cfg.allowSelfSignup = cfg.allowSelfSignup !== false;
     const maxFail = Number(cfg.maxFailedAttempts);
     cfg.maxFailedAttempts = Number.isFinite(maxFail) && maxFail >= 0 ? maxFail : 5;
     cfg.auditLog = Array.isArray(cfg.auditLog) ? cfg.auditLog.slice(0, 200) : [];
@@ -403,7 +404,16 @@
     getUser(userId) {
       const norm = normalizeUserId(userId);
       if (!norm) return null;
-      return this.getUsers().find((u) => u.userId === norm) || null;
+      const users = this.getUsers();
+      const direct = users.find((u) => u.userId === norm);
+      if (direct) return direct;
+      const slug = norm.replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
+      if (slug) {
+        const bySlug = users.find((u) => u.userId === slug);
+        if (bySlug) return bySlug;
+      }
+      const byDisplay = users.filter((u) => String(u.displayName || "").trim().toLowerCase() === norm);
+      return byDisplay.length === 1 ? byDisplay[0] : null;
     }
 
     getCurrentUser() {
@@ -441,6 +451,10 @@
 
     isDestructiveRestrictedToAdmin() {
       return this.config.restrictDestructiveToAdmin !== false;
+    }
+
+    isSelfSignupAllowed() {
+      return this.config.allowSelfSignup !== false;
     }
 
     getMaxFailedAttempts() {
@@ -488,7 +502,7 @@
       });
     }
 
-    async setSecurityPolicy({ inactivityMinutes, restrictDestructiveToAdmin, maxFailedAttempts } = {}) {
+    async setSecurityPolicy({ inactivityMinutes, restrictDestructiveToAdmin, allowSelfSignup, maxFailedAttempts } = {}) {
       if (this.isEnabled() && !this.isAdmin()) {
         throw new Error(tr("err.adminRequired", "Administrator permission required."));
       }
@@ -500,16 +514,21 @@
         typeof restrictDestructiveToAdmin === "boolean"
           ? restrictDestructiveToAdmin
           : this.isDestructiveRestrictedToAdmin();
+      const nextSelfSignup =
+        typeof allowSelfSignup === "boolean"
+          ? allowSelfSignup
+          : this.isSelfSignupAllowed();
       const nextCfg = this._withAuditEntry(
         {
           ...this.config,
           inactivityMinutes: validMins,
           restrictDestructiveToAdmin: nextRestrict,
+          allowSelfSignup: nextSelfSignup,
           maxFailedAttempts: validMaxFail,
         },
         "policy_updated",
         "security",
-        `idle=${validMins}m, adminOnly=${nextRestrict}, maxFail=${validMaxFail}`
+        `idle=${validMins}m, selfSignup=${nextSelfSignup}, maxFail=${validMaxFail}`
       );
       await this._saveConfig(nextCfg);
     }
@@ -630,8 +649,14 @@
         const signupPane = document.getElementById("lockSignupPane");
         const unlockPane = document.getElementById("lockUnlockPane");
         const forgotPane = document.getElementById("lockForgotPane");
+        const modeTabs = document.getElementById("authModeTabs");
+        const tabLogin = document.getElementById("authTabLogin");
+        const tabSignup = document.getElementById("authTabSignup");
         const titleEl = document.getElementById("lockOverlayTitle");
-        if (titleEl) titleEl.textContent = tr("lock.title", "RD Ledger Locked");
+        if (titleEl) titleEl.textContent = tr("lock.title", "RD & FD Ledger Login");
+        if (modeTabs) modeTabs.classList.remove("hidden");
+        if (tabLogin) tabLogin.classList.add("active");
+        if (tabSignup) tabSignup.classList.remove("active");
         if (signupPane) signupPane.classList.add("hidden");
         if (unlockPane) unlockPane.classList.remove("hidden");
         if (forgotPane) forgotPane.classList.add("hidden");
@@ -647,8 +672,13 @@
         const pwdEl = document.getElementById("lockPasswordInput");
         const catEl = document.getElementById("lockCategorySelect");
         if (userEl) {
-          const defId = this.getDefaultUserIdForPrompt();
-          if (!userEl.value.trim() && defId) userEl.value = defId;
+          if (this._justLoggedOut) {
+            userEl.value = "";
+            this._justLoggedOut = false;
+          } else {
+            const defId = this.getDefaultUserIdForPrompt();
+            if (!userEl.value.trim() && defId) userEl.value = defId;
+          }
           const defUser = this.getUser(userEl.value.trim());
           if (catEl && defUser) catEl.value = defUser.role;
         }
@@ -681,14 +711,28 @@
       overlay.classList.remove("hidden");
 
       const titleEl = document.getElementById("lockOverlayTitle");
-      if (titleEl) titleEl.textContent = tr("signup.title", "Welcome to RD Ledger");
+      if (titleEl) titleEl.textContent = tr("signup.title", "Welcome to RD & FD Ledger");
 
       const signupPane = document.getElementById("lockSignupPane");
       const unlockPane = document.getElementById("lockUnlockPane");
       const forgotPane = document.getElementById("lockForgotPane");
+      const modeTabs = document.getElementById("authModeTabs");
+      const tabLogin = document.getElementById("authTabLogin");
+      const tabSignup = document.getElementById("authTabSignup");
+      if (modeTabs) modeTabs.classList.remove("hidden");
+      if (tabLogin) tabLogin.classList.remove("active");
+      if (tabSignup) tabSignup.classList.add("active");
       if (signupPane) signupPane.classList.remove("hidden");
       if (unlockPane) unlockPane.classList.add("hidden");
       if (forgotPane) forgotPane.classList.add("hidden");
+
+      const signupCat = document.getElementById("signupCategorySelect");
+      if (signupCat) {
+        const hasAdm = this.hasAdminCredentials();
+        const admOpt = signupCat.querySelector ? signupCat.querySelector('option[value="admin"]') : null;
+        if (admOpt) admOpt.disabled = hasAdm;
+        if (hasAdm) signupCat.value = "user";
+      }
 
       const descEl = document.getElementById("lockSignupDesc");
       if (descEl) descEl.textContent = reason || tr("signup.desc", "Create your User ID and password to access RD Ledger and protect your data.");
@@ -728,6 +772,31 @@
       return true;
     }
 
+    async logout(reason = "") {
+      const curUser = this.getCurrentUser();
+      if (curUser) {
+        await this.logAudit("user_logout", curUser.userId, `Signed out (${curUser.role})`, curUser.userId, { role: curUser.role });
+      }
+      this.currentUserId = null;
+      this.setLastUserId("");
+      try {
+        localStorage.removeItem(LAST_USER_KEY);
+      } catch (_) {}
+      const userEl = typeof document !== "undefined" ? document.getElementById("lockUserIdInput") : null;
+      const pwdEl = typeof document !== "undefined" ? document.getElementById("lockPasswordInput") : null;
+      if (userEl) userEl.value = "";
+      if (pwdEl) pwdEl.value = "";
+      if (!this.isEnabled()) {
+        this.locked = false;
+        this.showSignupGate({ allowDemo: false, reason: reason || tr("lock.reasonLoggedOut", "You have logged out safely.") });
+        return true;
+      }
+      this._justLoggedOut = true;
+      this.locked = true;
+      this._applyLockDOM(reason || tr("lock.reasonLoggedOut", "Logged out safely. Sign in with your User ID & password."));
+      return true;
+    }
+
     async setPassword(
       newPassword,
       {
@@ -739,6 +808,7 @@
         recoveryAnswer = null,
         rotateRecoveryKey = true,
         createOnly = false,
+        selfSignup = false,
       } = {}
     ) {
       const targetId = normalizeUserId(userId || this.getCurrentUserId() || "admin");
@@ -748,6 +818,9 @@
       const pwd = String(newPassword || "");
       if (pwd.length < 4) {
         throw new Error(tr("err.pwdLen", "Password must be at least 4 characters."));
+      }
+      if (selfSignup && this.isEnabled() && !this.isSelfSignupAllowed()) {
+        throw new Error(tr("err.selfSignupDisabled", "New user sign-up is currently disabled by Administrator."));
       }
 
       const users = [...this.getUsers()];
@@ -764,7 +837,7 @@
       const passwordHash = await hashSecret(pwd, salt);
       const prev = idx >= 0 ? users[idx] : {};
 
-      const canSetRole = !this.isEnabled() || this.isAdmin();
+      const canSetRole = (!this.isEnabled() || this.isAdmin()) && !(selfSignup && this.hasAdminCredentials());
       const requestedRole = canSetRole && (role === "admin" || role === "user") ? role : null;
       const nextRole =
         users.length === 0 || !users.some((u) => u.role === "admin" && !u.disabled)
@@ -1001,15 +1074,16 @@
         await this.logAudit("login_failed", normId, "Unknown User ID", normId);
         throw new Error(tr("err.invalidLogin", "Invalid User ID or password."));
       }
+      const resolvedId = user.userId;
       if (expectedCategory && (expectedCategory === "admin" || expectedCategory === "user") && user.role !== expectedCategory) {
-        await this.logAudit("login_failed", normId, `Category mismatch (${expectedCategory})`, normId, { role: user.role });
+        await this.logAudit("login_failed", resolvedId, `Category mismatch (${expectedCategory})`, resolvedId, { role: user.role });
         throw new Error(tr("err.categoryMismatch", "Selected login category (User / Admin) does not match this User ID."));
       }
       if (user.disabled) {
-        await this.logAudit("login_blocked", normId, user.blockReason || "Attempted login while blocked", normId, { role: user.role });
+        await this.logAudit("login_blocked", resolvedId, user.blockReason || "Attempted login while blocked", resolvedId, { role: user.role });
         throw new Error(tr("err.userSuspended", "This account has been suspended by an Administrator."));
       }
-      const ok = await this.verifyPassword(candidate, normId);
+      const ok = await this.verifyPassword(candidate, resolvedId);
       if (!ok) {
         const maxFail = this.getMaxFailedAttempts();
         const nextAttempts = Number(user.failedAttempts || 0) + 1;
@@ -1018,7 +1092,7 @@
           nextAttempts >= maxFail &&
           (user.role !== "admin" || this.getAdmins().length > 1);
         const users = this.getUsers().map((u) => {
-          if (u.userId !== normId) return u;
+          if (u.userId !== resolvedId) return u;
           return {
             ...u,
             failedAttempts: nextAttempts,
@@ -1031,9 +1105,9 @@
           this._withAuditEntry(
             { ...this.config, users },
             canAutoBlock ? "auto_blocked" : "login_failed",
-            normId,
+            resolvedId,
             canAutoBlock ? `Blocked after ${nextAttempts} failed tries` : `Wrong password (try #${nextAttempts})`,
-            normId,
+            resolvedId,
             { role: user.role }
           )
         );
@@ -1045,7 +1119,7 @@
       }
       const dev = detectDeviceLabel();
       const users = this.getUsers().map((u) =>
-        u.userId === normId
+        u.userId === resolvedId
           ? {
               ...u,
               failedAttempts: 0,
@@ -1059,9 +1133,9 @@
         this._withAuditEntry(
           { ...this.config, users },
           "login_password",
-          normId,
+          resolvedId,
           `Unlocked via password (${user.role})`,
-          normId,
+          resolvedId,
           { role: user.role, device: dev }
         )
       );

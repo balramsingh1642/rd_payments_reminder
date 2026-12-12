@@ -115,7 +115,69 @@
     state.fdDistributed = FdEngine ? FdEngine.distributeFds(state.rawFds, state.refDate) : null;
   }
 
+  let refreshAdminWorkspaceHook = null;
+
+  function syncRoleWorkspaceUI() {
+    const isAdmin = AppLock.isAuthenticated() && AppLock.isAdmin();
+    const switcher = $("moduleSwitcher");
+    const modRd = $("module-rd");
+    const modFd = $("module-fd");
+    const modAdmin = $("module-admin");
+    const rdActions = $("rdTopActions");
+    const fdActions = $("fdTopActions");
+    const dateWrap = $("dateControlWrap");
+    const maskBtn = $("maskToggleBtn");
+    const openUsersBtn = $("openUsersBtn");
+    const emptyRd = $("emptyOnboarding");
+    const emptyFd = $("fdEmptyOnboarding");
+    const demoBanner = $("demoBanner");
+
+    if (isAdmin) {
+      if (switcher) switcher.classList.add("hidden");
+      if (modRd) modRd.classList.add("hidden");
+      if (modFd) modFd.classList.add("hidden");
+      if (modAdmin) modAdmin.classList.remove("hidden");
+      if (rdActions) rdActions.classList.add("hidden");
+      if (fdActions) fdActions.classList.add("hidden");
+      if (dateWrap) dateWrap.classList.add("hidden");
+      if (maskBtn) maskBtn.classList.add("hidden");
+      if (openUsersBtn) openUsersBtn.classList.add("hidden");
+      if (emptyRd) emptyRd.classList.add("hidden");
+      if (emptyFd) emptyFd.classList.add("hidden");
+      if (demoBanner) demoBanner.classList.add("hidden");
+      return;
+    }
+
+    if (modAdmin) modAdmin.classList.add("hidden");
+    if (switcher) switcher.classList.remove("hidden");
+    if (dateWrap) dateWrap.classList.remove("hidden");
+    if (maskBtn) maskBtn.classList.remove("hidden");
+    if (openUsersBtn) openUsersBtn.classList.remove("hidden");
+    const isFd = state.activeModule === "fd";
+    $("modBtnRd").classList.toggle("active", !isFd);
+    $("modBtnRd").setAttribute("aria-selected", isFd ? "false" : "true");
+    $("modBtnFd").classList.toggle("active", isFd);
+    $("modBtnFd").setAttribute("aria-selected", isFd ? "true" : "false");
+    if (modRd) modRd.classList.toggle("hidden", isFd);
+    if (modFd) modFd.classList.toggle("hidden", !isFd);
+    if (rdActions) rdActions.classList.toggle("hidden", isFd);
+    if (fdActions) fdActions.classList.toggle("hidden", !isFd);
+  }
+
   async function refreshData() {
+    if (AppLock.isAuthenticated() && AppLock.isAdmin()) {
+      state.rawAccounts = [];
+      state.payments = [];
+      state.lots = [];
+      state.rawFds = [];
+      state.distributed = null;
+      state.fdDistributed = null;
+      renderAll();
+      if (typeof refreshAdminWorkspaceHook === "function") {
+        await refreshAdminWorkspaceHook();
+      }
+      return;
+    }
     const data = await Connector.loadAll(state.refDate);
     state.rawAccounts = data.accounts || [];
     state.payments = data.payments || [];
@@ -282,23 +344,13 @@
     const lbl = $("appLockBtnLabel");
     const usersCount = $("usersCountBadge");
     const userBadge = $("currentUserBadge");
-    const adminBtn = $("openAdminBtn");
-    const alertBadge = $("adminAlertBadge");
+    const logoutBtn = $("logoutBtn");
     if (!lbl || !AppLock) return;
     const enabled = AppLock.isEnabled();
-    const isAdmin = AppLock.isAuthenticated() && AppLock.isAdmin();
+    const isAuth = AppLock.isAuthenticated();
     lbl.textContent = enabled ? t("ctrl.lockNow") : t("ctrl.setLock");
     if (usersCount) usersCount.textContent = AppLock.getUsers().length;
-    if (adminBtn) adminBtn.classList.toggle("hidden", !isAdmin);
-    if (alertBadge) {
-      const blockedUsers = AppLock.getUsers().filter((u) => u.disabled).length;
-      const alertEvents = AppLock.getAuditLog().filter((ev) =>
-        ev.action === "login_failed" || ev.action === "login_blocked" || ev.action === "auto_blocked" || ev.action === "user_created"
-      ).length;
-      const count = blockedUsers + Math.min(99, alertEvents);
-      alertBadge.textContent = count;
-      alertBadge.classList.toggle("hidden", !isAdmin || count === 0);
-    }
+    if (logoutBtn) logoutBtn.classList.toggle("hidden", !isAuth);
     if (userBadge) {
       const curUser = AppLock.getCurrentUser();
       if (enabled && !AppLock.locked && curUser) {
@@ -309,7 +361,22 @@
         userBadge.classList.add("hidden");
       }
     }
+    syncRoleWorkspaceUI();
     updateSampleOptionsVisibility();
+  }
+
+  async function handleLogout() {
+    document.querySelectorAll(".modal-backdrop").forEach((m) => m.classList.add("hidden"));
+    state.isDemoSession = false;
+    state.rawAccounts = [];
+    state.payments = [];
+    state.lots = [];
+    state.rawFds = [];
+    state.distributed = null;
+    state.fdDistributed = null;
+    await AppLock.logout(t("lock.reasonLoggedOut"));
+    updateLockButtonUI();
+    showToast(t("toast.loggedOut"));
   }
 
   function requireAdmin() {
@@ -322,12 +389,7 @@
   }
 
   function requireDestructivePermission() {
-    if (!requireAuthenticated()) return false;
-    if (AppLock.isDestructiveRestrictedToAdmin() && !AppLock.isAdmin()) {
-      showToast(t("err.adminRequired"));
-      return false;
-    }
-    return true;
+    return requireAuthenticated();
   }
 
   function updateMaskToggleUI() {
@@ -338,16 +400,9 @@
   }
 
   function switchModule(modName) {
+    if (AppLock.isAuthenticated() && AppLock.isAdmin()) return;
     state.activeModule = modName === "fd" ? "fd" : "rd";
-    const isFd = state.activeModule === "fd";
-    $("modBtnRd").classList.toggle("active", !isFd);
-    $("modBtnRd").setAttribute("aria-selected", isFd ? "false" : "true");
-    $("modBtnFd").classList.toggle("active", isFd);
-    $("modBtnFd").setAttribute("aria-selected", isFd ? "true" : "false");
-    $("module-rd").classList.toggle("hidden", isFd);
-    $("module-fd").classList.toggle("hidden", !isFd);
-    $("rdTopActions").classList.toggle("hidden", isFd);
-    $("fdTopActions").classList.toggle("hidden", !isFd);
+    syncRoleWorkspaceUI();
   }
 
   function switchTab(tabName) {
@@ -458,6 +513,14 @@
     updateLangSwitcherUI();
     updateConnectionBadgeUI();
     updateLockButtonUI();
+
+    if (AppLock.isAuthenticated() && AppLock.isAdmin()) {
+      if (typeof refreshAdminWorkspaceHook === "function") {
+        refreshAdminWorkspaceHook();
+      }
+      return;
+    }
+
     const d = state.distributed;
     if (!d) return;
 
@@ -1997,6 +2060,9 @@
         AppLock.showSignupGate({ allowDemo: false, reason: t("auth.loginRequiredMsg") });
       }
     });
+    if ($("logoutBtn")) {
+      $("logoutBtn").addEventListener("click", handleLogout);
+    }
     $("openSecurityFromSettingsBtn").addEventListener("click", () => {
       closeModal("settingsModal");
       openSecurityModal();
@@ -2150,7 +2216,6 @@
       await AppLock.disableLock();
       updateLockButtonUI();
       closeModal("securityModal");
-      closeModal("adminModal");
       showToast(t("toast.lockDisabled"));
       state.hasExistingData = state.rawAccounts.length > 0 || state.lots.length > 0;
       AppLock.showSignupGate({ allowDemo: !state.hasExistingData && !hasCompletedDemo() });
@@ -2249,7 +2314,7 @@
       const audit = AppLock.getAuditLog();
       const q = adminAuditSearchText.trim().toLowerCase();
       return audit.filter((ev) => {
-        if (adminAuditFilter === "auth" && !["user_created", "login_password", "login_biometric", "password_updated"].includes(ev.action)) {
+        if (adminAuditFilter === "auth" && !["user_created", "login_password", "login_biometric", "password_updated", "user_logout"].includes(ev.action)) {
           return false;
         }
         if (adminAuditFilter === "alerts" && !["login_failed", "login_blocked", "auto_blocked", "user_blocked", "admin_force_logout"].includes(ev.action)) {
@@ -2274,7 +2339,7 @@
       const admins = AppLock.getAdmins();
       const bioStatus = await AppLock.getBiometricStatus();
       const bioCount = AppLock.getBiometricCount();
-      const restrictAdmin = AppLock.isDestructiveRestrictedToAdmin();
+      const allowSelfSignup = AppLock.isSelfSignupAllowed();
 
       const checks = [
         {
@@ -2295,9 +2360,9 @@
             : (bioStatus.supported ? t("admin.healthBioReady") : t("admin.healthBioWarn", { reason: bioStatus.reason || "HTTP" })),
         },
         {
-          label: t("admin.healthPolicyLabel"),
-          ok: restrictAdmin,
-          detail: restrictAdmin ? t("admin.healthPolicyOk") : t("admin.healthPolicyWarn"),
+          label: t("admin.healthSignupLabel"),
+          ok: true,
+          detail: allowSelfSignup ? t("admin.healthSignupOpen") : t("admin.healthSignupClosed"),
         },
       ];
 
@@ -2316,7 +2381,7 @@
 
       $("adminIdleTimeoutSelect").value = String(AppLock.getInactivityMinutes());
       $("adminMaxFailedSelect").value = String(AppLock.getMaxFailedAttempts());
-      $("adminRestrictDestructiveCheck").checked = restrictAdmin;
+      $("adminAllowSelfSignupCheck").checked = allowSelfSignup;
 
       const allAudit = AppLock.getAuditLog();
       $("adminSecLogCount").textContent = allAudit.length;
@@ -2367,31 +2432,34 @@
       }
     }
 
-    async function openAdminModal(initialTab = "users") {
-      if (!requireAdmin()) return;
+    async function openAdminWorkspace(initialTab = null) {
+      if (!AppLock.isAuthenticated() || !AppLock.isAdmin()) return;
       await AppLock.syncFromServer({ lockIfNewlyEnabled: false });
       $("adminPwdResetBox").classList.add("hidden");
       $("adminResetKeyResult").classList.add("hidden");
       $("adminCreateUserErr").classList.add("hidden");
       adminResetTargetUid = "";
-      switchAdminTab(initialTab);
+      if (initialTab) switchAdminTab(initialTab);
+      else switchAdminTab(adminActiveTab);
       renderAdminUsers();
       await renderAdminSecurity();
-      openModal("adminModal");
     }
 
-    $("openAdminBtn").addEventListener("click", () => openAdminModal("users"));
+    refreshAdminWorkspaceHook = openAdminWorkspace;
+
     document.addEventListener("app-lock-synced", async () => {
       updateLockButtonUI();
-      if (!$("adminModal").classList.contains("hidden") && AppLock.isAdmin()) {
+      if (AppLock.isAuthenticated() && AppLock.isAdmin()) {
         renderAdminUsers();
         await renderAdminSecurity();
       }
     });
-    $("secOpenAdminBtn").addEventListener("click", () => {
-      closeModal("securityModal");
-      openAdminModal("users");
-    });
+    if ($("secOpenAdminBtn")) {
+      $("secOpenAdminBtn").addEventListener("click", () => {
+        closeModal("securityModal");
+        openAdminWorkspace("users");
+      });
+    }
 
     document.querySelectorAll("[data-admin-tab]").forEach((btn) => {
       btn.addEventListener("click", () => switchAdminTab(btn.dataset.adminTab));
@@ -2658,10 +2726,10 @@
       if (!requireAdmin()) return;
       const mins = Number($("adminIdleTimeoutSelect").value);
       const maxFail = Number($("adminMaxFailedSelect").value);
-      const restrict = $("adminRestrictDestructiveCheck").checked;
+      const allowSignup = $("adminAllowSelfSignupCheck").checked;
       await AppLock.setSecurityPolicy({
         inactivityMinutes: mins,
-        restrictDestructiveToAdmin: restrict,
+        allowSelfSignup: allowSignup,
         maxFailedAttempts: maxFail,
       });
       await renderAdminSecurity();
@@ -2669,9 +2737,11 @@
     });
 
     $("adminLockNowBtn").addEventListener("click", () => {
-      closeModal("adminModal");
       AppLock.lock(t("lock.reasonManual"));
     });
+    if ($("adminLogoutBtn")) {
+      $("adminLogoutBtn").addEventListener("click", handleLogout);
+    }
 
     $("adminBackupJsonBtn").addEventListener("click", () => {
       if (!requireAdmin()) return;
@@ -2708,8 +2778,77 @@
       }
     });
 
+    function switchAuthOverlayTab(mode) {
+      const isSignup = mode === "signup";
+      const tabLogin = $("authTabLogin");
+      const tabSignup = $("authTabSignup");
+      const signupPane = $("lockSignupPane");
+      const unlockPane = $("lockUnlockPane");
+      const forgotPane = $("lockForgotPane");
+      const modeTabs = $("authModeTabs");
+      const titleEl = $("lockOverlayTitle");
+
+      if (modeTabs) modeTabs.classList.remove("hidden");
+      if (tabLogin) {
+        tabLogin.classList.toggle("active", !isSignup);
+        tabLogin.setAttribute("aria-selected", isSignup ? "false" : "true");
+      }
+      if (tabSignup) {
+        tabSignup.classList.toggle("active", isSignup);
+        tabSignup.setAttribute("aria-selected", isSignup ? "true" : "false");
+      }
+      if (forgotPane) forgotPane.classList.add("hidden");
+      if (signupPane) signupPane.classList.toggle("hidden", !isSignup);
+      if (unlockPane) unlockPane.classList.toggle("hidden", isSignup);
+
+      if (isSignup) {
+        if (titleEl) titleEl.textContent = t("signup.title");
+        const signupCat = $("signupCategorySelect");
+        if (signupCat) {
+          const hasAdm = AppLock.hasAdminCredentials();
+          const admOpt = signupCat.querySelector('option[value="admin"]');
+          if (admOpt) admOpt.disabled = hasAdm;
+          if (hasAdm) signupCat.value = "user";
+        }
+        const signupErr = $("signupErrorText");
+        if (signupErr) {
+          const blocked = AppLock.isEnabled() && !AppLock.isSelfSignupAllowed();
+          signupErr.textContent = blocked ? t("err.selfSignupDisabled") : "";
+        }
+        const recStep = $("signupRecoveryStep");
+        const formEl = $("lockSignupForm");
+        if (formEl && recStep && recStep.classList.contains("hidden")) {
+          formEl.classList.remove("hidden");
+        }
+        const demoWrap = $("signupDemoWrap");
+        if (demoWrap) {
+          const allowDemo = !AppLock.isEnabled() && !state.hasExistingData && !hasCompletedDemo();
+          demoWrap.classList.toggle("hidden", !allowDemo);
+        }
+        if ($("signupUserIdInput")) $("signupUserIdInput").focus();
+      } else {
+        if (titleEl) titleEl.textContent = t("lock.title");
+        const reasonEl = $("lockReasonText");
+        if (reasonEl) {
+          reasonEl.textContent = AppLock.getUsers().length > 0 ? t("lock.reasonDefault") : t("auth.noUsersLoginHint");
+        }
+        if ($("lockErrorText")) $("lockErrorText").textContent = "";
+        const bioBtn = $("lockBiometricBtn");
+        if (bioBtn) bioBtn.classList.toggle("hidden", !AppLock.hasBiometric());
+        if ($("lockUserIdInput")) $("lockUserIdInput").focus();
+      }
+    }
+
+    if ($("authTabLogin")) {
+      $("authTabLogin").addEventListener("click", () => switchAuthOverlayTab("login"));
+    }
+    if ($("authTabSignup")) {
+      $("authTabSignup").addEventListener("click", () => switchAuthOverlayTab("signup"));
+    }
+
     $("signupContinueBtn").addEventListener("click", async () => {
       state.isDemoSession = false;
+      if ($("authModeTabs")) $("authModeTabs").classList.remove("hidden");
       AppLock.hideGate();
       await refreshData();
       updateLockButtonUI();
@@ -2719,8 +2858,9 @@
       e.preventDefault();
       const errEl = $("signupErrorText");
       errEl.textContent = "";
-      const uid = $("signupUserIdInput").value.trim().toLowerCase();
-      const displayName = $("signupDisplayNameInput").value.trim();
+      const rawName = $("signupUserIdInput").value.trim();
+      const uid = rawName.toLowerCase().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
+      const displayName = rawName;
       const role = $("signupCategorySelect") ? $("signupCategorySelect").value : "admin";
       const p1 = $("signupPasswordInput").value;
       const p2 = $("signupConfirmInput").value;
@@ -2728,6 +2868,9 @@
       const recA = $("signupRecAnswerInput").value.trim();
 
       try {
+        if (AppLock.isEnabled() && !AppLock.isSelfSignupAllowed()) {
+          throw new Error(t("err.selfSignupDisabled"));
+        }
         if (!uid) throw new Error(t("err.enterUserId"));
         if (AppLock.isReservedAdminId(uid)) throw new Error(t("err.reservedAdminId"));
         if (AppLock.getUser(uid)) throw new Error(t("err.userExists", { user: uid }));
@@ -2742,12 +2885,14 @@
           recoveryAnswer: recA || null,
           rotateRecoveryKey: true,
           createOnly: true,
+          selfSignup: true,
         });
         AppLock.locked = false;
         state.isDemoSession = false;
         updateLockButtonUI();
         if (res && res.recoveryKey) {
           $("signupRecoveryKeyText").textContent = res.recoveryKey;
+          if ($("authModeTabs")) $("authModeTabs").classList.add("hidden");
           $("lockSignupForm").classList.add("hidden");
           $("signupDemoWrap").classList.add("hidden");
           $("signupRecoveryStep").classList.remove("hidden");
@@ -2828,6 +2973,7 @@
     function openForgotPane() {
       forgotBioVerified = false;
       forgotBioUserId = "";
+      if ($("authModeTabs")) $("authModeTabs").classList.add("hidden");
       $("lockUnlockPane").classList.add("hidden");
       $("lockForgotPane").classList.remove("hidden");
       $("forgotErrorText").textContent = "";
@@ -2849,6 +2995,7 @@
     $("lockForgotOpenBtn").addEventListener("click", openForgotPane);
     $("forgotBackBtn").addEventListener("click", () => {
       $("lockForgotPane").classList.add("hidden");
+      if ($("authModeTabs")) $("authModeTabs").classList.remove("hidden");
       $("lockUnlockPane").classList.remove("hidden");
       $("lockErrorText").textContent = "";
     });
@@ -3330,7 +3477,7 @@
       await AppLock.logAudit("rd_all_cleared", "all_accounts", "Cleared all RD data");
       closeModal("settingsModal");
       await refreshData();
-      if (!$("adminModal").classList.contains("hidden")) {
+      if (!$("module-admin").classList.contains("hidden")) {
         await renderAdminSecurity();
       }
       showToast(t("toast.allCleared"));
@@ -3342,14 +3489,23 @@
     I18n.setLang(state.lang);
     updateLangSwitcherUI();
 
-    let dataLoadedOnce = false;
+    let lastLoadedIdentity = null;
     AppLock.setConnector(Connector);
     AppLock.setOnStateChange(async (isLocked) => {
       updateLockButtonUI();
-      if (!isLocked && AppLock.isAuthenticated() && !dataLoadedOnce) {
-        dataLoadedOnce = true;
-        state.isDemoSession = false;
-        await refreshData();
+      if (isLocked) {
+        if (!AppLock.getCurrentUserId()) {
+          lastLoadedIdentity = null;
+        }
+        return;
+      }
+      if (AppLock.isAuthenticated()) {
+        const curId = `${AppLock.getCurrentUserId() || ""}:${(AppLock.getCurrentUser() && AppLock.getCurrentUser().role) || ""}`;
+        if (curId !== lastLoadedIdentity || AppLock.isAdmin()) {
+          lastLoadedIdentity = curId;
+          state.isDemoSession = false;
+          await refreshData();
+        }
       }
     });
 
@@ -3363,7 +3519,7 @@
     if (AppLock.isEnabled()) {
       // Data will load automatically once the user unlocks
       if (!AppLock.locked) {
-        dataLoadedOnce = true;
+        lastLoadedIdentity = `${AppLock.getCurrentUserId() || ""}:${(AppLock.getCurrentUser() && AppLock.getCurrentUser().role) || ""}`;
         await refreshData();
       }
     } else {
